@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -26,7 +27,7 @@ BOOKS_DIR = API_DIR / "books"
 COVERS_DIR = API_DIR / "covers"
 WORK_COVERS_DIR = COVERS_DIR / "work"
 CACHE_DIR = API_DIR / "pipeline_cache"
-MIRROR_DIR = PROJECT_DIR / "data"
+MIRROR_DIR = Path(os.environ.get("SCROLLIA_MIRROR_DIR", PROJECT_DIR / "data"))
 PIPELINE_DIR = Path(__file__).resolve().parent
 OVERRIDES_FILE = PIPELINE_DIR / "overrides.json"
 CANON_FILE = PIPELINE_DIR / "canon.json"

@@ -3,7 +3,7 @@
 Serves the curated catalog of public-domain classics built by the content
 pipeline (pipeline/, see README.md) with the JSON shape the Android app
 expects (Gutendex-compatible BookSet), plus the EPUBs and covers as static
-files. See docs/BACKEND.md.
+files. See README.md for the API and pipeline overview.
 
 Catalog model: Gutenberg ids are EDITIONS; /books returns one entry per WORK,
 with its `editions` ({id, title, languages, download_count, formats}) and

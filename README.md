@@ -46,6 +46,8 @@ For local web development, set `SCROLLIA_PUBLIC_BASE=http://127.0.0.1:8000` so E
 | `SCROLLIA_PUBLIC_BASE` | Public origin used in EPUB and cover URLs | `https://api.scrollia.org` |
 | `SCROLLIA_SITE_BASE` | Canonical Scrollia Web origin | `https://scrollia.org` |
 | `SCROLLIA_COUNTRY` | Country override for local rights testing | Not set |
+| `SCROLLIA_MIRROR_DIR` | Local Project Gutenberg mirror used by ingestion | The private workspace's `data/` directory |
+| `SCROLLIA_FONT_DIR` | Directory with Fraunces SemiBold and Inter Medium for covers | The Android checkout's font directory |
 | `SCROLLIA_ONLY_WORKS` | Comma-separated work ids for local review | All served works |
 | `SCROLLIA_SHOW_DRAFTS` | Include non-public editorial editions in local builds | Not set |
 | `SCROLLIA_LLM_CMD` | Command used by the optional local translation helper | Not set |

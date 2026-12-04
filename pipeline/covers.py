@@ -14,6 +14,7 @@ dependency. Output is deterministic for a given input (metadata stripped).
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +23,10 @@ from pathlib import Path
 
 from .common import PROJECT_DIR
 
-FONT_DIR = PROJECT_DIR / "apps" / "scrollia-android" / "app" / "src" / "main" / "res" / "font"
+FONT_DIR = Path(os.environ.get(
+    "SCROLLIA_FONT_DIR",
+    PROJECT_DIR / "apps" / "scrollia-android" / "app" / "src" / "main" / "res" / "font",
+))
 TITLE_FONT = FONT_DIR / "fraunces_semibold.ttf"
 AUTHOR_FONT = FONT_DIR / "inter_medium.ttf"
 # Non-Latin scripts fall back to Noto (DESIGN.md §3.5).
