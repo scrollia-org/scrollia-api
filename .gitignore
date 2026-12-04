@@ -1,0 +1,33 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Catalog inputs and editorial metadata live outside git
+/catalog.json
+/editions.json
+/curation.json
+/merges-report.md
+/pipeline/canon.json
+/pipeline/overrides.json
+
+# Books, covers, content store and working copies
+/books/
+/covers/
+/editions/
+/content/
+/workspace/
+
+# Generated catalogs, caches and databases
+/pipeline_cache/
+/scrollia.db
+/scrollia.db-*
+/scrollia-deploy.db
+/stats.db
+/stats.db-*
+
+# Logs and operating-system files
+*.log
+.DS_Store
+Thumbs.db
