@@ -26,6 +26,8 @@ __pycache__/
 /scrollia-deploy.db
 /stats.db
 /stats.db-*
+/community.db
+/community.db-*
 
 # Logs and operating-system files
 *.log

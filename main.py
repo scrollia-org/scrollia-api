@@ -35,8 +35,10 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
 
+import ratings
 from categories import book_matches_topic, category_counts
 from geo import (
     edition_free_in_country,
@@ -67,6 +69,7 @@ NO_STORE = {"Cache-Control": "no-store", "Vary": "CF-IPCountry"}
 COUNTRY_VARY = {"Vary": "CF-IPCountry"}
 
 init_stats()
+ratings.init()
 
 # Top-level work fields replaced by the promoted edition's values.
 EDITION_FIELDS = ("id", "title", "formats", "download_count")
@@ -82,14 +85,14 @@ ATTRIBUTION_OWN_AI = {
 
 app = FastAPI(title="Scrollia API", version="0.5.0")
 
-# Public, read-only catalog without cookies or credentials: any origin may read
-# it, so the website (another origin) can render live data. The web reader asks
-# for byte ranges of an EPUB (Range) and needs the total size (Content-Range).
+# Public catalog without cookies or accounts: any origin may read it, and the
+# rating endpoints accept a pseudonymous bearer token created by the browser.
+# The web reader asks for byte ranges and needs the total size (Content-Range).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET"],
-    allow_headers=["Range"],
+    allow_methods=["GET", "PUT", "DELETE"],
+    allow_headers=["Range", "Authorization", "Content-Type"],
     expose_headers=["Content-Range"],
 )
 
@@ -956,6 +959,58 @@ def share_page(record: dict, lang: str | None) -> str:
 </body>
 </html>
 """
+
+
+class RatingInput(BaseModel):
+    stars: int = Field(ge=1, le=5)
+
+
+def rating_work_id(work_or_edition_id: int, request: Request) -> int:
+    record = record_for_country(resolve_work(work_or_edition_id), request_country(request))
+    if record is None:
+        raise HTTPException(status_code=404, detail="work not found")
+    return int(record["id"])
+
+
+def rating_token(request: Request, required: bool = False) -> str | None:
+    value = request.headers.get("Authorization")
+    if value is None:
+        if required:
+            raise HTTPException(status_code=401, detail="rating token required")
+        return None
+    scheme, separator, token = value.partition(" ")
+    if scheme.lower() != "bearer" or not separator or not token:
+        raise HTTPException(status_code=401, detail="invalid rating token")
+    try:
+        ratings.reader_hash(token)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="invalid rating token") from None
+    return token
+
+
+def rating_response(result: dict) -> JSONResponse:
+    return JSONResponse(result, headers=NO_STORE)
+
+
+@app.get("/works/{work_id}/rating")
+def get_work_rating(work_id: int, request: Request):
+    work_id = rating_work_id(work_id, request)
+    token = rating_token(request)
+    return rating_response(ratings.get_rating(work_id, token))
+
+
+@app.put("/works/{work_id}/rating")
+def set_work_rating(work_id: int, payload: RatingInput, request: Request):
+    work_id = rating_work_id(work_id, request)
+    token = rating_token(request, required=True)
+    return rating_response(ratings.set_rating(work_id, token, payload.stars))
+
+
+@app.delete("/works/{work_id}/rating")
+def delete_work_rating(work_id: int, request: Request):
+    work_id = rating_work_id(work_id, request)
+    token = rating_token(request, required=True)
+    return rating_response(ratings.delete_rating(work_id, token))
 
 
 @app.get("/works/{work_id}")
