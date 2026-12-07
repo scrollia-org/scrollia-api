@@ -11,7 +11,7 @@
   works.description is English when available among own texts.
 - Covers: covers/work/{work_id}.jpg in brand typography (pipeline/covers.py).
 
-Usage (from apps/scrollia-api):
+Usage (from repos/scrollia-api):
   python3 -m pipeline.enrich [--only-whitelisted] [--force-covers]
 
 Resumable: Wikidata answers are cached; a cover is re-rendered only when its

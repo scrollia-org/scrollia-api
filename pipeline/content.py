@@ -14,7 +14,7 @@ stores nothing if any fails.
     workspace/works/<slug>/work.json
     workspace/works/<slug>/<lang>/edition.json, text/*.xhtml, GLOSARIO.md …
 
-Usage (from apps/scrollia-api):
+Usage (from repos/scrollia-api):
     python3 -m pipeline.content checkout alices-adventures-in-wonderland
     python3 -m pipeline.content status
     python3 -m pipeline.content diff

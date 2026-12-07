@@ -1,7 +1,7 @@
 """Stage 1 — ingest: metadata from Gutendex, blobs from the mirror or Gutenberg,
 and the Standard Ebooks edition when one exists for the same transcription.
 
-Usage (from apps/scrollia-api):
+Usage (from repos/scrollia-api):
   python3 -m pipeline.ingest --poc                       # the 40 PoC editions
   python3 -m pipeline.ingest --ids 1342,2701             # explicit ids
   python3 -m pipeline.ingest --popular 100 --languages es # top-N by downloads

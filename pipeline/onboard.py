@@ -2387,7 +2387,7 @@ siempre desde el original, nunca desde otra traducción.
   tocar etiquetas, atributos, ids ni la división en párrafos.
 - **Guarda cada archivo en cuanto lo termines**, antes de empezar el
   siguiente: si te quedas sin contexto, lo guardado no se pierde.
-{typo}- Comprueba con `python3 -m pipeline.onboard check {slug}` desde `apps/scrollia-api`:
+{typo}- Comprueba con `python3 -m pipeline.onboard check {slug}` desde `repos/scrollia-api`:
   tus archivos no deben salir con errores ni con párrafos sin traducir (los
   de otras partes pueden seguir sin traducir).
 - No hagas commit en el almacén ni en git: lo hace quien te encargó esto.
@@ -2431,7 +2431,7 @@ def review_text(work: dict, src: dict, ed: dict, folder: Path, total: int) -> st
 Edición {ed['id']} de la obra `{slug}`, traducida en {total} partes (encargos
 `{slug}.{lang}.part*.md` en esta carpeta). Sigue `docs/TRANSLATING.md` §1.4.
 
-1. `python3 -m pipeline.onboard check {slug}` desde `apps/scrollia-api` debe dar
+1. `python3 -m pipeline.onboard check {slug}` desde `repos/scrollia-api` debe dar
    `{lang}` sin errores; si falta algo, tradúcelo tú.
 2. Pasa al glosario las notas de las partes (`{slug}.{lang}.part*.notes.md`)
    y bórralas.

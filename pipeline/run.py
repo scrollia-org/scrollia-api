@@ -3,7 +3,7 @@ re-run; pass --from-scratch to rebuild scrollia.db from the on-disk caches
 (no network needed for anything already fetched). A from-scratch rebuild
 re-ingests the ids the old database had ingested, plus any ingest args given.
 
-Usage (from apps/scrollia-api):
+Usage (from repos/scrollia-api):
   python3 -m pipeline.run [--from-scratch] [ingest args...]
   e.g. python3 -m pipeline.run --poc
        python3 -m pipeline.run --skip-ingest

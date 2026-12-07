@@ -20,7 +20,7 @@ Gutenberg EPUBs split text every ~200 KB and emit self-closing non-void tags
 chapter, an NCX entry for every spine item and no self-closing non-void tags,
 so they read correctly in the app's parser and the web reader.
 
-Usage (from apps/scrollia-api):
+Usage (from repos/scrollia-api):
     python3 -m pipeline.build                      # every work and language
     python3 -m pipeline.build alices-adventures-in-wonderland
     python3 -m pipeline.build alices-adventures-in-wonderland --languages es,en

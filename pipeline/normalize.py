@@ -10,7 +10,7 @@ are normalized from the store alone. Editions the store does not serve
 (retired, not free everywhere, unreviewed) are excluded, Gutenberg ids
 included, so a retired translation never comes back as a Gutenberg EPUB.
 
-Usage (from apps/scrollia-api):  python3 -m pipeline.normalize [--force]
+Usage (from repos/scrollia-api):  python3 -m pipeline.normalize [--force]
 
 Resumable: an edition whose inputs (metadata + files) did not change since
 its last normalization is skipped.

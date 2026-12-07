@@ -120,7 +120,7 @@ class Catalog:
         self.works = works          # Gutendex-shaped work entries, by popularity
         self.records = records      # work id -> full work record (/works/{id})
         self.editions = editions    # edition id -> served edition row (files, work)
-        self.work_covers = work_covers  # work id -> cover file, relative to apps/scrollia-api
+        self.work_covers = work_covers  # work id -> cover file, relative to repos/scrollia-api
 
 
 _lock = threading.Lock()

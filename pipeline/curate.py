@@ -1,13 +1,13 @@
 """Stage 5 — curate: the public catalog is a whitelist, not everything ingested.
 
-curation.json (apps/scrollia-api) lists whitelisted work ids with optional notes:
+curation.json (repos/scrollia-api) lists whitelisted work ids with optional notes:
   {"works": [{"id": 2554, "note": "PoC"}, ...], "pending": [...]}
 A work is served only when whitelisted AND verified AND enriched (SQL view
 catalog_works). pending holds chosen works that are not served until they go
 through pipeline.onboard; only onboard reads it. The final apply also replaces
 source covers shared by different works with each work's own cover.
 
-Usage (from apps/scrollia-api):
+Usage (from repos/scrollia-api):
   python3 -m pipeline.curate apply             # sync works.whitelisted with curation.json
   python3 -m pipeline.curate propose [--limit N] [--add]
         candidates not yet whitelisted: must-have canon (pipeline/canon.json)

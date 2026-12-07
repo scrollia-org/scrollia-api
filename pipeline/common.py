@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS editions (
     copyright INTEGER,
     media_type TEXT,
     download_count INTEGER NOT NULL DEFAULT 0,
-    epub_path TEXT,                       -- relative to apps/scrollia-api; served file
+    epub_path TEXT,                       -- relative to repos/scrollia-api; served file
     cover_path TEXT,                      -- publisher cover (fallback)
     gutenberg_epub_path TEXT,
     verified INTEGER NOT NULL DEFAULT 0,

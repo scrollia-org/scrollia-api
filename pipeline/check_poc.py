@@ -3,7 +3,7 @@ reproduced by the pipeline: same work ids, same edition groups, all served.
 Editions the PoC didn't have (newly ingested translations/transcriptions that
 dedup joined to a PoC work) are allowed and listed.
 
-Usage (from apps/scrollia-api):  python3 -m pipeline.check_poc
+Usage (from repos/scrollia-api):  python3 -m pipeline.check_poc
 """
 from __future__ import annotations
 

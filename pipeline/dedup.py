@@ -21,7 +21,7 @@ in the report as merge suggestions, never merged automatically.
 Writes editions.work_id, the works table and merges-report.md (every
 automatic merge with its evidence, for human review / veto via overrides).
 
-Usage (from apps/scrollia-api):  python3 -m pipeline.dedup
+Usage (from repos/scrollia-api):  python3 -m pipeline.dedup
 Resumable: Wikidata answers are cached per Gutenberg id; grouping itself is
 cheap and recomputed deterministically.
 """

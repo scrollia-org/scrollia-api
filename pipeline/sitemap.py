@@ -1,4 +1,4 @@
-"""Write apps/scrollia-web/sitemap.xml from the served catalog.
+"""Write repos/scrollia-web/sitemap.xml from the served catalog.
 
 Run before every production deploy so crawlers see every work page:
 
