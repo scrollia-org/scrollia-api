@@ -45,6 +45,7 @@ For local web development, set `SCROLLIA_PUBLIC_BASE=http://127.0.0.1:8000` so E
 | `SCROLLIA_DB` | Path to the read-only catalog database | `scrollia.db` beside `main.py` |
 | `SCROLLIA_STATS_DB` | Writable anonymous reading-count database | `stats.db` beside `main.py` |
 | `SCROLLIA_COMMUNITY_DB` | Writable public-rating database | `community.db` beside `main.py` |
+| `SCROLLIA_DONATIONS_DB` | Donation watcher database (written by `python3 -m donations watch`) | `donations.db` beside `main.py` |
 | `SCROLLIA_PUBLIC_BASE` | Public origin used in EPUB and cover URLs | `https://api.scrollia.org` |
 | `SCROLLIA_SITE_BASE` | Canonical Scrollia Web origin | `https://scrollia.org` |
 | `SCROLLIA_COUNTRY` | Country override for local rights testing | Not set |
@@ -74,6 +75,7 @@ The API opens the catalog read-only and reloads its in-memory snapshot when the 
 | `GET /site` | Catalog totals, language counts, featured works and recent additions |
 | `GET /share/book` | Metadata-rich HTML for link-preview crawlers |
 | `GET /catalog/manifest.json` | Universal catalog manifest with file sizes and SHA-256 hashes |
+| `GET /donations/fund` | Public donation aggregates: balance per wallet and monthly USD received; `503` before the first watcher pass |
 | `GET /health` | Service health |
 
 Only works and editions exposed by the `catalog_works` and `catalog_editions` SQLite views are public. Unknown or unavailable ids return `404`; editions not free in the visitor's country return `451` where applicable.
@@ -146,3 +148,32 @@ Copyright (c) 2026 Oscar A. Virguez
 ```
 
 Book texts, edition metadata and cover artwork are not part of this repository and retain their own rights and licenses. Scrollia's own contributions to served content are marked in the catalog and edition metadata where applicable.
+
+## Donations
+
+Scrollia receives donations at fixed public addresses (USDC on Base and Polygon, USDT on TRON, BTC, ETH and Monero). The `donations` package watches them read-only: it holds no keys and uses public, keyless endpoints (publicnode JSON-RPC, Blockscout, Blockstream/mempool.space Esplora, TronGrid, Coinbase spot prices), sequentially and with a pause between requests.
+
+```bash
+python3 -m donations watch            # one pass over every asset (exit 2 if one failed or did not reconcile)
+python3 -m donations watch --only usdc-base --loop 60
+python3 -m donations status           # private record: each transfer, its state and transaction hash
+python3 -m donations fund             # the JSON served at GET /donations/fund
+python3 -m unittest discover tests    # watcher tests, no network
+```
+
+- Addresses, contracts, start blocks and confirmation depths live in `donations/assets.json`; a test checks they match `scrollia-web/support/config.js`.
+- Each transfer is stored once per `(asset, tx, log index, direction)` in integer minimal units. It moves from `pending` to `confirmed` after the asset's confirmations (TronGrid's solidified blocks on TRON) or to `dropped` if it disappears from the chain; every change is appended to `transfer_events`.
+- USD values are fixed at confirmation: stablecoins at par, BTC/ETH at the spot price with its source and time.
+- After every pass the ledger balance is compared with the balance the chain reports; a mismatch is recorded and shown by `status`.
+- Sender addresses are never stored, and `GET /donations/fund` publishes only balances and monthly totals, never single donations.
+- In production `scrollia-donations.timer` runs the watcher two minutes after the previous pass ends. `donations.db` lives only on the server; deployments back it up and never overwrite it.
+
+### Monero
+
+A view key sees incoming payments only, so Monero is watched through a local, view-only `monero-wallet-rpc` (`donations/scrollia-monero-wallet.service`, `127.0.0.1:18083`, synced through a public node) and published as "total received", not as current holdings. It stays `"enabled": false` in `assets.json` until that wallet exists. One-time setup, by the owner, after a deploy has copied `donations/` to the server:
+
+```bash
+ssh -t scrollia-server sudo bash /opt/scrollia-api/donations/monero-setup.sh
+```
+
+The script downloads `monero-wallet-rpc` v0.18.5.5 and checks it against the signed SHA-256. It asks for the secret view key (hidden input) and creates the view-only wallet from block 3821600. It refuses the key unless the derived subaddress 1 equals the published address, and then starts the service. While the wallet does its first sync its RPC does not answer, so the watcher logs Monero errors for a few minutes. After that, set `"enabled": true` and deploy again. Prices for XMR come from Kraken because Coinbase no longer lists it.

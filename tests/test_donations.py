@@ -1,0 +1,507 @@
+"""Donation watcher: idempotency, confirmations, reorgs, outflows and reconciliation.
+
+Responses mirror the shape of real mempool.space, Blockscout, publicnode and
+TronGrid replies (captured 2026-12-08). Run: python3 -m unittest discover tests
+"""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from donations import store
+from donations.sources import TRANSFER_TOPIC, SourceError, topic_address, tron_hex
+from donations.watch import load_config, watch
+
+ME_EVM = "0x80671F0056Bd35Af460DA0F1e92Cd84A02352439"
+ME_BTC = "bc1qrdse3662q9ytkc3kll55a583my803yjg58wtn0"
+ME_TRON = "TKgmav3N8gWpKvbEwhvJFSrjyKjsRdXAFk"
+OTHER_EVM = "0x77acee25ecd1e71b02789645a0e7cffdfb01ae2d"
+CONFIG = load_config(include_disabled=True)
+
+
+def asset(aid: str) -> dict:
+    return next(a for a in CONFIG["assets"] if a["id"] == aid)
+
+
+def only(aid: str) -> dict:
+    return {"since": CONFIG["since"], "assets": [asset(aid)]}
+
+
+class FakeHttp:
+    """Answers like the real services; `chain` holds the state a test mutates."""
+
+    def __init__(self, chain: dict):
+        self.chain = chain
+        self.calls: list[str] = []
+
+    # -- EVM JSON-RPC --
+    def rpc(self, urls, method, params):
+        self.calls.append(method)
+        c = self.chain
+        if c.get("rpc_down"):
+            raise SourceError("rpc down")
+        if any("18083" in u for u in urls):
+            return self.wallet(method, params)
+        if method == "eth_blockNumber":
+            return hex(c["tip"])
+        if method == "eth_getLogs":
+            q = params[0]
+            lo, hi = int(q["fromBlock"], 16), int(q["toBlock"], 16)
+            me = topic_address(ME_EVM)
+            out = []
+            for log in c.get("logs", []):
+                b = int(log["blockNumber"], 16)
+                if not lo <= b <= hi or log["address"].lower() != q["address"].lower():
+                    continue
+                t = q["topics"]
+                if len(t) == 3 and log["topics"][2] == me or len(t) == 2 and log["topics"][1] == me:
+                    out.append(log)
+            return out
+        if method == "eth_getTransactionReceipt":
+            return c.get("receipts", {}).get(params[0])
+        if method == "eth_call":
+            return hex(c["token_balance"])
+        if method == "eth_getBalance":
+            return hex(c["eth_balance"])
+        raise AssertionError(method)
+
+    # -- monero-wallet-rpc (view-only) --
+    def wallet(self, method, params):
+        c = self.chain
+        if method == "get_height":
+            return {"height": c["tip"]}
+        if method == "get_transfers":
+            mined = [t for t in c["xmr_in"] if t["height"]]
+            pool = [t for t in c["xmr_in"] if not t["height"]]
+            out = {}
+            if params.get("in"):
+                out["in"] = [t for t in mined if t["height"] >= params.get("min_height", 0)]
+            if params.get("pool"):
+                out["pool"] = pool
+            return out
+        if method == "get_balance":
+            return {"balance": sum(t["amount"] for t in c["xmr_in"] if t["height"] and not t.get("double_spend_seen")),
+                    "unlocked_balance": 0}
+        raise AssertionError(method)
+
+    # -- REST --
+    def get(self, url, params=None, missing_ok=False):
+        self.calls.append(url)
+        c = self.chain
+        if "kraken" in url:
+            return {"error": [], "result": {"XXMRZUSD": {"c": [c["fx"]["XMR"], "0.1"]}}}
+        if "coinbase" in url:
+            return {"data": {"amount": c["fx"][url.split("/prices/")[1].split("-")[0]], "currency": "USD"}}
+        if "mempool.space" in url and c.get("mempool_down"):
+            raise SourceError("mempool.space: timed out")
+        if "mempool.space" in url or "blockstream.info" in url:
+            if url.endswith("/blocks/tip/height"):
+                return c["tip"]
+            if url.endswith(f"/address/{ME_BTC}/txs"):
+                return c["btc_txs"]
+            if url.endswith(f"/address/{ME_BTC}"):
+                return c["btc_address"]
+            if url.endswith("/status"):
+                txid = url.split("/tx/")[1].split("/")[0]
+                tx = next((t for t in c["btc_txs"] if t["txid"] == txid), None)
+                if tx is None:
+                    if missing_ok:
+                        return None
+                    raise SourceError("404")
+                return tx["status"]
+        if "blockscout" in url:
+            rows = c.get(params["action"], [])
+            rows = [r for r in rows if int(r["blockNumber"]) >= params["startblock"]]
+            if not rows:
+                return {"message": "No transactions found", "result": [], "status": "0"}
+            return {"message": "OK", "result": rows, "status": "1"}
+        if "trongrid" in url:
+            rows = c["tron_rows"]
+            if params.get("only_confirmed"):
+                rows = [r for r in rows if r["transaction_id"] in c["tron_solid"]]
+            return {"data": rows, "success": True, "meta": {"at": 0, "page_size": len(rows)}}
+        raise AssertionError(url)
+
+    def post(self, url, body):
+        self.calls.append(url)
+        c = self.chain
+        if "18083" in url:
+            tx = next((t for t in c["xmr_in"] if t["txid"] == body["params"]["txid"]), None)
+            if tx is None:
+                return {"id": 1, "jsonrpc": "2.0", "error": {"code": -8, "message": "Transaction not found."}}
+            return {"id": 1, "jsonrpc": "2.0", "result": {"transfer": tx}}
+        if url.endswith("/wallet/getnowblock"):
+            return {"block_header": {"raw_data": {"number": c["tip"]}}}
+        if url.endswith("/wallet/triggerconstantcontract"):
+            return {"constant_result": [format(c["token_balance"], "064x")]}
+        if url.endswith("/wallet/gettransactioninfobyid"):
+            return c.get("tron_info", {}).get(body["value"], {})
+        if url.endswith("/wallet/gettransactionbyid"):
+            return {}
+        raise AssertionError(url)
+
+
+def erc20_log(block: int, tx: str, value: int, to: str = ME_EVM, sender: str = OTHER_EVM, index: int = 19,
+              contract: str = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913") -> dict:
+    return {
+        "address": contract,
+        "topics": [TRANSFER_TOPIC, topic_address(sender), topic_address(to)],
+        "data": "0x" + format(value, "064x"),
+        "blockHash": "0x6ff1e4cc8c96980b6a5fddfa482aaefad97275bf4b60b74ded356067e9870815",
+        "blockNumber": hex(block),
+        "blockTimestamp": hex(1796750006),
+        "transactionHash": tx,
+        "transactionIndex": "0x8",
+        "logIndex": hex(index),
+        "removed": False,
+    }
+
+
+def btc_tx(txid: str, outputs: list[tuple[str, int]], inputs: list[tuple[str, int]] = (), height: int | None = None):
+    return {
+        "txid": txid,
+        "vin": [{"prevout": {"scriptpubkey_address": a, "value": v}} for a, v in inputs],
+        "vout": [{"scriptpubkey_address": a, "value": v, "scriptpubkey_type": "v0_p2wpkh"} for a, v in outputs],
+        "status": {"confirmed": height is not None, "block_height": height, "block_time": 1796750006}
+        if height else {"confirmed": False},
+        "fee": 5363,
+    }
+
+
+def quiet(*_):
+    pass
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.conn = store.connect(Path(self.tmp.name) / "donations.db")
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def transfers(self):
+        return self.conn.execute("SELECT * FROM transfers ORDER BY id").fetchall()
+
+
+class Erc20Test(Base):
+    TX = "0x81142b61aae46c3cf7bb2224736fc6e88a722acf2e13bd79651ceee18a09be9c"
+
+    def chain(self, tip):
+        start = asset("usdc-base")["start_block"]
+        return {"tip": tip, "logs": [erc20_log(start + 100, self.TX, 1_500_000)], "token_balance": 1_500_000,
+                "receipts": {self.TX: {"blockNumber": hex(start + 100), "status": "0x1"}}}
+
+    def test_pending_then_confirmed_once(self):
+        start = asset("usdc-base")["start_block"]
+        chain = self.chain(start + 150)
+        http = FakeHttp(chain)
+        self.assertTrue(watch(self.conn, only("usdc-base"), http, log=quiet))
+        [t] = self.transfers()
+        self.assertEqual((t["status"], t["amount"], t["direction"]), ("pending", "1500000", "in"))
+        summary = store.fund_summary(self.conn, only("usdc-base"))
+        self.assertEqual(summary["assets"][0]["pending"], "1.5")
+        self.assertEqual(summary["assets"][0]["balance"], "0")
+
+        chain["tip"] = start + 100 + 300
+        watch(self.conn, only("usdc-base"), http, log=quiet)
+        watch(self.conn, only("usdc-base"), http, log=quiet)  # idempotent
+        [t] = self.transfers()
+        self.assertEqual((t["status"], t["usd_cents"], t["fx_source"]), ("confirmed", 150, "par"))
+        summary = store.fund_summary(self.conn, only("usdc-base"))
+        self.assertEqual(summary["assets"][0]["balance"], "1.5")
+        self.assertEqual(summary["totals"]["received"], 1.5)
+        self.assertEqual(summary["months"], [{"month": "2026-12", "in": 1.5}])
+        self.assertTrue(summary["assets"][0]["reconciled"])
+        events = [e["status"] for e in self.conn.execute("SELECT status FROM transfer_events")]
+        self.assertEqual(events, ["pending", "confirmed"])
+
+    def test_reorg_drops_and_revives(self):
+        start = asset("usdc-base")["start_block"]
+        chain = self.chain(start + 150)
+        http = FakeHttp(chain)
+        watch(self.conn, only("usdc-base"), http, log=quiet)
+        chain["logs"], chain["receipts"], chain["token_balance"] = [], {}, 0
+        watch(self.conn, only("usdc-base"), http, log=quiet)
+        self.assertEqual(self.transfers()[0]["status"], "dropped")
+        self.assertEqual(store.fund_summary(self.conn, only("usdc-base"))["assets"][0]["pending"], "0")
+        # Re-mined two blocks later, inside the rescan window.
+        chain["logs"] = [erc20_log(start + 102, self.TX, 1_500_000)]
+        chain["receipts"] = {self.TX: {"blockNumber": hex(start + 102), "status": "0x1"}}
+        chain["token_balance"], chain["tip"] = 1_500_000, start + 160
+        watch(self.conn, only("usdc-base"), http, log=quiet)
+        [t] = self.transfers()
+        self.assertEqual((t["status"], t["block"]), ("pending", start + 102))
+
+    def test_outflow_and_mismatch(self):
+        start = asset("usdc-base")["start_block"]
+        chain = self.chain(start + 1000)
+        chain["logs"].append(erc20_log(start + 500, "0xout", 400_000, to=OTHER_EVM, sender=ME_EVM, index=3))
+        chain["token_balance"] = 1_100_000
+        http = FakeHttp(chain)
+        self.assertTrue(watch(self.conn, only("usdc-base"), http, log=quiet))
+        s = store.fund_summary(self.conn, only("usdc-base"))["assets"][0]
+        self.assertEqual((s["received"], s["balance"]), ("1.5", "1.1"))
+        chain["token_balance"] = 2_000_000  # something arrived that the logs missed
+        self.assertFalse(watch(self.conn, only("usdc-base"), http, log=quiet))
+        self.assertFalse(store.fund_summary(self.conn, only("usdc-base"))["assets"][0]["reconciled"])
+
+    def test_other_tokens_ignored(self):
+        start = asset("usdc-base")["start_block"]
+        chain = self.chain(start + 1000)
+        chain["logs"].append(erc20_log(start + 200, "0xspam", 9, contract="0x" + "ab" * 20))
+        watch(self.conn, only("usdc-base"), FakeHttp(chain), log=quiet)
+        self.assertEqual(len(self.transfers()), 1)
+
+    def test_error_keeps_cursor_and_reports(self):
+        start = asset("usdc-base")["start_block"]
+        chain = self.chain(start + 1000)
+        chain["rpc_down"] = True
+        self.assertFalse(watch(self.conn, only("usdc-base"), FakeHttp(chain), log=quiet))
+        self.assertIsNone(store.cursor(self.conn, "usdc-base"))
+        run = self.conn.execute("SELECT * FROM runs").fetchone()
+        self.assertIn("rpc down", run["error"])
+        self.assertIsNone(store.fund_summary(self.conn, only("usdc-base")))
+
+    def test_amount_change_is_refused(self):
+        start = asset("usdc-base")["start_block"]
+        chain = self.chain(start + 150)
+        http = FakeHttp(chain)
+        watch(self.conn, only("usdc-base"), http, log=quiet)
+        chain["logs"] = [erc20_log(start + 100, self.TX, 9_999_999)]
+        self.assertFalse(watch(self.conn, only("usdc-base"), http, log=quiet))
+        self.assertEqual(self.transfers()[0]["amount"], "1500000")
+
+    def test_long_initial_scan_is_chunked(self):
+        a = asset("usdc-base")
+        chain = self.chain(a["start_block"] + 3 * a["max_span"] + 5)
+        http = FakeHttp(chain)
+        watch(self.conn, only("usdc-base"), http, log=quiet)
+        self.assertEqual(http.calls.count("eth_getLogs"), 2 * 4)
+        self.assertEqual(store.cursor(self.conn, "usdc-base"), chain["tip"])
+
+
+class BtcTest(Base):
+    def test_mempool_then_confirmed_with_fx(self):
+        chain = {"tip": 979306, "fx": {"BTC": "46355.585"},
+                 "btc_txs": [btc_tx("aa" * 32, [(ME_BTC, 21_000), ("bc1qother", 5_000)])],
+                 "btc_address": {"chain_stats": {"funded_txo_sum": 0, "spent_txo_sum": 0},
+                                 "mempool_stats": {"funded_txo_sum": 21_000, "spent_txo_sum": 0}}}
+        http = FakeHttp(chain)
+        self.assertTrue(watch(self.conn, only("bitcoin"), http, log=quiet))
+        [t] = self.transfers()
+        self.assertEqual((t["status"], t["block"], t["amount"]), ("pending", None, "21000"))
+
+        chain["btc_txs"] = [btc_tx("aa" * 32, [(ME_BTC, 21_000)], height=979307)]
+        chain["btc_address"] = {"chain_stats": {"funded_txo_sum": 21_000, "spent_txo_sum": 0},
+                                "mempool_stats": {"funded_txo_sum": 0, "spent_txo_sum": 0}}
+        chain["tip"] = 979307
+        watch(self.conn, only("bitcoin"), http, log=quiet)
+        self.assertEqual(self.transfers()[0]["status"], "pending")  # 1 confirmation < 2
+        chain["tip"] = 979308
+        watch(self.conn, only("bitcoin"), http, log=quiet)
+        [t] = self.transfers()
+        # 0.00021 BTC × 46355.585 = 9.7346… USD
+        self.assertEqual((t["status"], t["usd_cents"], t["fx_source"]), ("confirmed", 973, "coinbase-spot"))
+        self.assertEqual(store.fund_summary(self.conn, only("bitcoin"))["assets"][0]["balance"], "0.00021")
+
+    def test_spend_counts_net_including_fee(self):
+        chain = {"tip": 979400, "fx": {"BTC": "46000"},
+                 "btc_txs": [
+                     btc_tx("bb" * 32, [("bc1qexchange", 15_000), (ME_BTC, 4_000)], [(ME_BTC, 21_000)], 979390),
+                     btc_tx("aa" * 32, [(ME_BTC, 21_000)], height=979307),
+                 ],
+                 "btc_address": {"chain_stats": {"funded_txo_sum": 25_000, "spent_txo_sum": 21_000},
+                                 "mempool_stats": {"funded_txo_sum": 0, "spent_txo_sum": 0}}}
+        self.assertTrue(watch(self.conn, only("bitcoin"), FakeHttp(chain), log=quiet))
+        out = [t for t in self.transfers() if t["direction"] == "out"]
+        self.assertEqual(out[0]["amount"], "17000")  # 15000 sent + 2000 fee
+        self.assertEqual(store.fund_summary(self.conn, only("bitcoin"))["assets"][0]["balance"], "0.00004")
+
+    def test_falls_back_to_blockstream(self):
+        chain = {"tip": 979306, "mempool_down": True, "btc_txs": [],
+                 "btc_address": {"chain_stats": {"funded_txo_sum": 0, "spent_txo_sum": 0},
+                                 "mempool_stats": {"funded_txo_sum": 0, "spent_txo_sum": 0}}}
+        http = FakeHttp(chain)
+        self.assertTrue(watch(self.conn, only("bitcoin"), http, log=quiet))
+        self.assertTrue(any("blockstream.info" in u for u in http.calls))
+
+    def test_evicted_from_mempool_is_dropped(self):
+        chain = {"tip": 979306, "fx": {"BTC": "46000"}, "btc_txs": [btc_tx("cc" * 32, [(ME_BTC, 1_000)])],
+                 "btc_address": {"chain_stats": {"funded_txo_sum": 0, "spent_txo_sum": 0},
+                                 "mempool_stats": {"funded_txo_sum": 1_000, "spent_txo_sum": 0}}}
+        http = FakeHttp(chain)
+        watch(self.conn, only("bitcoin"), http, log=quiet)
+        chain["btc_txs"] = []
+        chain["btc_address"]["mempool_stats"]["funded_txo_sum"] = 0
+        self.assertTrue(watch(self.conn, only("bitcoin"), http, log=quiet))
+        self.assertEqual(self.transfers()[0]["status"], "dropped")
+
+
+class EthTest(Base):
+    def test_blockscout_only_when_balance_moves(self):
+        a = asset("ethereum")
+        b = a["start_block"] + 10
+        chain = {"tip": b + 20, "fx": {"ETH": "1409.71"}, "eth_balance": 0, "txlist": [], "txlistinternal": []}
+        http = FakeHttp(chain)
+        watch(self.conn, only("ethereum"), http, log=quiet)  # first run always lists
+        watch(self.conn, only("ethereum"), http, log=quiet)
+        watch(self.conn, only("ethereum"), http, log=quiet)
+        listings = [u for u in http.calls if "blockscout" in u]
+        self.assertEqual(len(listings), 2)
+        chain["eth_balance"] = 10**15
+        chain["txlist"] = [{"blockNumber": str(b + 15), "timeStamp": "1796741387", "hash": "0xnew", "from": OTHER_EVM,
+                            "to": ME_EVM.lower(), "value": str(10**15), "gasUsed": "1", "gasPrice": "1",
+                            "isError": "0", "txreceipt_status": "1"}]
+        self.assertTrue(watch(self.conn, only("ethereum"), http, log=quiet))
+        self.assertEqual(len([u for u in http.calls if "blockscout" in u]), 4)
+        self.assertEqual(self.transfers()[0]["tx_hash"], "0xnew")
+
+    def test_incoming_outgoing_internal_and_failed(self):
+        a = asset("ethereum")
+        b = a["start_block"] + 10
+        me = ME_EVM.lower()
+        tx = lambda h, frm, to, value, err="0": {  # noqa: E731
+            "blockNumber": str(b), "timeStamp": "1796741387", "hash": h, "from": frm, "to": to, "value": value,
+            "gasUsed": "21062", "gasPrice": "995477468", "isError": err, "txreceipt_status": "1" if err == "0" else "0"}
+        chain = {"tip": b + 20, "fx": {"ETH": "1409.71"}, "receipts": {},
+                 "txlist": [tx("0xin", OTHER_EVM, me, "10000000000000"),
+                            tx("0xfailed", OTHER_EVM, me, "5", err="1"),
+                            tx("0xout", me, OTHER_EVM, "1000")],
+                 "txlistinternal": [{"blockNumber": str(b), "timeStamp": "1796741387", "transactionHash": "0xint",
+                                     "from": OTHER_EVM, "to": me, "value": "695432493640210", "index": "26",
+                                     "isError": "0"}]}
+        fee = 21062 * 995477468
+        chain["eth_balance"] = 10000000000000 + 695432493640210 - 1000 - fee
+        self.assertTrue(watch(self.conn, only("ethereum"), FakeHttp(chain), log=quiet))
+        rows = {(t["tx_hash"], t["direction"]): t for t in self.transfers()}
+        self.assertEqual(set(rows), {("0xin", "in"), ("0xout", "out"), ("0xint", "in")})
+        self.assertEqual(rows[("0xout", "out")]["amount"], str(1000 + fee))
+        self.assertTrue(all(t["status"] == "confirmed" for t in rows.values()))
+        self.assertEqual(rows[("0xin", "in")]["usd_cents"], 1)  # 0.00001 ETH ≈ $0.014
+
+
+class TronTest(Base):
+    def test_solidified_confirms(self):
+        row = {"block_timestamp": 1796749983000, "from": "TNJV4yNd3iQyvnPbpubH32QqymdmEgvizU", "to": ME_TRON,
+               "token_info": {"address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "symbol": "USDT"},
+               "transaction_id": "dd43965a6d405877a944c3bc2b72fd9a2049e56d57d1b322bf219ebafc616c3a",
+               "type": "Transfer", "value": "2000000"}
+        chain = {"tip": 88691821, "tron_rows": [row], "tron_solid": set(), "token_balance": 2_000_000}
+        http = FakeHttp(chain)
+        self.assertTrue(watch(self.conn, only("usdt-tron"), http, log=quiet))
+        self.assertEqual(self.transfers()[0]["status"], "pending")
+        chain["tron_solid"] = {row["transaction_id"]}
+        watch(self.conn, only("usdt-tron"), http, log=quiet)
+        [t] = self.transfers()
+        self.assertEqual((t["status"], t["usd_cents"]), ("confirmed", 200))
+        self.assertEqual(store.cursor(self.conn, "usdt-tron"), 1796749983000)
+
+    def test_address_codec(self):
+        self.assertEqual(tron_hex("TSLqYZgxB8VnAawWj2SizQ7heLNS3CyQaT"), "41b39940a1629dc7d5179836653ad297420e1be96c")
+        self.assertTrue(tron_hex(ME_TRON).startswith("41"))
+        with self.assertRaises(ValueError):
+            tron_hex(ME_TRON[:-1] + ("A" if ME_TRON[-1] != "A" else "B"))
+
+
+class MoneroTest(Base):
+    def chain(self, tip, height=0, **extra):
+        tx = {"txid": "ee" * 32, "amount": 50_000_000_000, "height": height, "timestamp": 1796750006,
+              "subaddr_index": {"major": 0, "minor": 1}, "type": "pool" if not height else "in",
+              "double_spend_seen": False, **extra}
+        return {"tip": tip, "fx": {"XMR": "338.54"}, "xmr_in": [tx]}
+
+    def config(self):
+        a = dict(asset("monero"), enabled=True)
+        return {"since": CONFIG["since"], "assets": [a]}
+
+    def test_pool_then_confirmed(self):
+        r = asset("monero")["restore_height"]
+        chain = self.chain(r + 100)
+        http = FakeHttp(chain)
+        self.assertTrue(watch(self.conn, self.config(), http, log=quiet))
+        [t] = self.transfers()
+        self.assertEqual((t["status"], t["log_index"], t["amount"]), ("pending", 1, "50000000000"))
+        chain["xmr_in"][0].update(height=r + 101, type="in")
+        chain["tip"] = r + 105
+        watch(self.conn, self.config(), http, log=quiet)
+        self.assertEqual(self.transfers()[0]["status"], "pending")  # 5 < 10 confirmations
+        chain["tip"] = r + 111
+        self.assertTrue(watch(self.conn, self.config(), http, log=quiet))
+        [t] = self.transfers()
+        # 0.05 XMR × 338.54 = 16.927 USD
+        self.assertEqual((t["status"], t["usd_cents"], t["fx_source"]), ("confirmed", 1693, "kraken-last"))
+        summary = store.fund_summary(self.conn, self.config())["assets"][0]
+        self.assertEqual((summary["received"], summary["incoming_only"]), ("0.05", True))
+
+    def test_double_spend_ignored_and_vanished_dropped(self):
+        r = asset("monero")["restore_height"]
+        chain = self.chain(r + 100, double_spend_seen=True)
+        http = FakeHttp(chain)
+        watch(self.conn, self.config(), http, log=quiet)
+        self.assertEqual(self.transfers(), [])
+        chain["xmr_in"][0]["double_spend_seen"] = False
+        watch(self.conn, self.config(), http, log=quiet)
+        chain["xmr_in"] = []
+        self.assertTrue(watch(self.conn, self.config(), http, log=quiet))
+        self.assertEqual(self.transfers()[0]["status"], "dropped")
+
+    def test_disabled_until_wallet_runs(self):
+        self.assertNotIn("monero", [a["id"] for a in load_config()["assets"]])
+        self.assertFalse(asset("monero")["enabled"])
+
+
+class HttpTest(unittest.TestCase):
+    def test_long_429_fails_fast(self):
+        import io
+        import urllib.error
+        from unittest import mock
+
+        from donations.sources import Http
+        calls = []
+
+        def fake_urlopen(req, timeout):
+            calls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests",
+                                         {"Retry-After": "990"}, io.BytesIO(b""))
+        with mock.patch("urllib.request.urlopen", fake_urlopen), mock.patch("time.sleep"):
+            with self.assertRaises(SourceError):
+                Http(pause=0).get("https://eth.blockscout.com/api", {"module": "account"})
+        self.assertEqual(len(calls), 1)
+
+
+class PublicSummaryTest(Base):
+    def test_no_individual_data(self):
+        start = asset("usdc-base")["start_block"]
+        chain = Erc20Test.chain(Erc20Test(), start + 1000)
+        watch(self.conn, only("usdc-base"), FakeHttp(chain), log=quiet)
+        summary = store.fund_summary(self.conn, only("usdc-base"))
+        text = repr(summary)
+        self.assertNotIn(Erc20Test.TX, text)
+        self.assertNotIn(OTHER_EVM, text)
+        self.assertEqual(set(summary["assets"][0]), {"id", "symbol", "network", "balance", "received", "pending",
+                                                      "pending_count", "reconciled", "explorer", "incoming_only"})
+
+    def test_units(self):
+        self.assertEqual(store.units(1_500_000, 6), "1.5")
+        self.assertEqual(store.units(10**18, 18), "1")
+        self.assertEqual(store.units(1, 18), "0.000000000000000001")
+        self.assertEqual(store.usd_value(21_000, 8, store.Decimal("46355.585")), 973)
+
+
+class ConfigTest(unittest.TestCase):
+    def test_matches_web_config(self):
+        web = Path(__file__).resolve().parents[2] / "scrollia-web" / "support" / "config.js"
+        if not web.exists():
+            self.skipTest("scrollia-web checkout not beside scrollia-api")
+        text = web.read_text()
+        for a in CONFIG["assets"]:
+            self.assertIn(a["address"], text, a["id"])
+            if "contract" in a:
+                self.assertIn(a["contract"], text, a["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,104 @@
+{
+  "_comment": "Public, watch-only donation addresses. Must match scrollia-web/support/config.js. start_block = first block of 2026-12-07 UTC, the day the wallet was created. Monero needs the view-only monero-wallet-rpc on the server (README § Donations → Monero); set enabled to true once it has synced.",
+  "since": "2026-12-07",
+  "assets": [
+    {
+      "id": "usdc-base",
+      "explorer": "https://basescan.org/token/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913?a=0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+      "symbol": "USDC",
+      "network": "Base",
+      "kind": "erc20",
+      "decimals": 6,
+      "usd": "par",
+      "address": "0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+      "contract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "rpc": [
+        "https://base-rpc.publicnode.com",
+        "https://base.drpc.org"
+      ],
+      "start_block": 67056122,
+      "max_span": 10000,
+      "confirmations": 300
+    },
+    {
+      "id": "usdc-polygon",
+      "explorer": "https://polygonscan.com/token/0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359?a=0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+      "symbol": "USDC",
+      "network": "Polygon PoS",
+      "kind": "erc20",
+      "decimals": 6,
+      "usd": "par",
+      "address": "0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+      "contract": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+      "rpc": [
+        "https://polygon-bor-rpc.publicnode.com",
+        "https://polygon.drpc.org"
+      ],
+      "start_block": 98597403,
+      "max_span": 10000,
+      "confirmations": 64
+    },
+    {
+      "id": "usdt-tron",
+      "explorer": "https://tronscan.org/#/address/TKgmav3N8gWpKvbEwhvJFSrjyKjsRdXAFk/transfers",
+      "symbol": "USDT",
+      "network": "TRON",
+      "kind": "trc20",
+      "decimals": 6,
+      "usd": "par",
+      "address": "TKgmav3N8gWpKvbEwhvJFSrjyKjsRdXAFk",
+      "contract": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+      "api": "https://api.trongrid.io",
+      "start_time": "2026-12-07T00:00:00Z",
+      "confirmations": 20
+    },
+    {
+      "id": "bitcoin",
+      "explorer": "https://mempool.space/address/bc1qrdse3662q9ytkc3kll55a583my803yjg58wtn0",
+      "symbol": "BTC",
+      "network": "Bitcoin",
+      "kind": "btc",
+      "decimals": 8,
+      "usd": "BTC",
+      "address": "bc1qrdse3662q9ytkc3kll55a583my803yjg58wtn0",
+      "api": [
+        "https://blockstream.info/api",
+        "https://mempool.space/api"
+      ],
+      "confirmations": 2
+    },
+    {
+      "id": "ethereum",
+      "explorer": "https://etherscan.io/address/0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+      "symbol": "ETH",
+      "network": "Ethereum Mainnet",
+      "kind": "eth",
+      "decimals": 18,
+      "usd": "ETH",
+      "address": "0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+      "api": "https://eth.blockscout.com/api",
+      "rpc": [
+        "https://ethereum-rpc.publicnode.com",
+        "https://eth.drpc.org"
+      ],
+      "start_block": 26574610,
+      "rescan": 300,
+      "confirmations": 12
+    },
+    {
+      "id": "monero",
+      "enabled": false,
+      "symbol": "XMR",
+      "network": "Monero",
+      "kind": "xmr",
+      "decimals": 12,
+      "usd": "XMR",
+      "incoming_only": true,
+      "address": "8C7WbaeNzHg8kxfCvYuY7U8e7SS6tnxQt3dYMx86wCB3HgwYcn66itxRvnNsbJz7UyhUQT14Bg8SyG3MbajuoXCc9pRDmWV",
+      "primary_address": "46XyUFsmtwkAzhkHTgHk4gEgKe7QtEekgcVmnMrMcTPEVp4yibg82XJbFa7DpR7PDVL2eRyKXtMhcModbjPNUXNQUsuJtLk",
+      "wallet_rpc": "http://127.0.0.1:18083/json_rpc",
+      "restore_height": 3821600,
+      "confirmations": 10
+    }
+  ]
+}

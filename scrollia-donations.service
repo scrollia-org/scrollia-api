@@ -1,0 +1,19 @@
+[Unit]
+Description=Scrollia donation watcher (watch-only, public explorers)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=scrollia
+WorkingDirectory=/opt/scrollia-api
+Environment=SCROLLIA_DONATIONS_DB=/opt/scrollia-api/donations.db
+ExecStart=/usr/bin/python3 -m donations watch
+# A pass takes about a minute; the first one scans Base since 2026-12-07 (~10 min).
+TimeoutStartSec=30min
+# Exit 2 = some asset failed or did not reconcile; logged, retried next run.
+SuccessExitStatus=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/scrollia-api

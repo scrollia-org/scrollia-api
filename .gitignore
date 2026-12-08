@@ -33,3 +33,6 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+/donations.db
+/donations.db-*
+/donations.lock

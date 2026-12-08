@@ -39,6 +39,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 import ratings
+from donations import store as donation_store
+from donations.watch import load_config as donation_config
 from categories import book_matches_topic, category_counts
 from geo import (
     edition_free_in_country,
@@ -1151,6 +1153,24 @@ def get_site(request: Request, limit: int = Query(12, ge=1, le=100)):
         "featured": [site_card(cat, w) for w in featured[:limit]],
         "recent": [site_card(cat, w) for w in recent_works[:limit]],
     }
+
+
+@app.get("/donations/fund")
+def get_donation_fund():
+    """Public aggregates of the donation addresses, kept by `python3 -m donations
+    watch`: balance per asset and monthly USD received. Never single donations."""
+    if not donation_store.DB_PATH.exists():
+        raise HTTPException(status_code=503, detail="donation ledger unavailable")
+    conn = donation_store.connect(readonly=True)
+    try:
+        summary = donation_store.fund_summary(conn, donation_config())
+    except sqlite3.OperationalError:
+        summary = None
+    finally:
+        conn.close()
+    if summary is None:
+        raise HTTPException(status_code=503, detail="donation ledger unavailable")
+    return JSONResponse(summary, headers={"Cache-Control": "public, max-age=60"})
 
 
 @app.get("/health")

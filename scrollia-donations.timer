@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Scrollia donation watcher every two minutes
+
+[Timer]
+OnBootSec=1min
+# Counted from the end of the previous pass, so runs never overlap.
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
