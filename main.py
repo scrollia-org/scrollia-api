@@ -898,7 +898,7 @@ def share_page(record: dict, lang: str | None) -> str:
         f"{title} by {author}, free on Scrollia." if author else f"{title}, free on Scrollia."
     )
     page_title = f"{title} — {author} · Scrollia" if author else f"{title} · Scrollia"
-    canonical = f"{SITE_BASE}/book.html?id={record['id']}&lang={page_lang}"
+    canonical = f"{SITE_BASE}/book.html?id={record['id']}"
     cover = record.get("cover") or f"{PUBLIC_BASE}/works/{record['id']}/cover.jpg"
     languages = sorted({base_lang(e["language"]) for e in record["editions"] if e.get("language")})
     rights_text, license_url = share_rights(edition)
