@@ -149,5 +149,5 @@ def watch(conn, config: dict, http: Http | None = None, only: set[str] | None = 
     if (not only and strays.due(conn, config)) or (only and "strays" in only and config.get("strays")):
         strays.check(conn, config, http, log)
     if not only:
-        alerts.notify(conn, config, log=log)
+        alerts.notify(conn, config)
     return healthy

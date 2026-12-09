@@ -710,7 +710,7 @@ class ExpensesTest(Base):
 
 
 class AlertsTest(Base):
-    """ntfy alerts: off without a topic, no replay of history, each event once."""
+    """ntfy alerts: off without a topic, no replay of history, each alarm once."""
 
     def setUp(self):
         super().setUp()
@@ -718,73 +718,54 @@ class AlertsTest(Base):
         from donations import alerts
         self.alerts = alerts
         self.sent = []
-        self.post = lambda name, title, message, priority, tags: self.sent.append((title, message, priority))
+        self.post = lambda name, title, message, priority: self.sent.append((title, priority))
         patcher = mock.patch.object(alerts, "topic", return_value="test-topic")
         patcher.start()
         self.addCleanup(patcher.stop)
         self.config = only("usdc-base")
 
-    def add(self, tx, direction="in", confirm=True):
+    def add(self, tx, direction):
         from donations.sources import Seen
         with store.Tx(self.conn):
             store.record_seen(self.conn, "usdc-base", Seen(tx, 0, direction, 2_500_000, 100, None))
-            row = self.conn.execute("SELECT id FROM transfers WHERE tx_hash=?", (tx,)).fetchone()
-            if confirm:
-                store.confirm(self.conn, row["id"], 100, None)
 
-    def notify(self):
+    def notify(self, post=None):
         self.sent.clear()
-        return self.alerts.notify(self.conn, self.config, post=self.post, log=lambda *a: None)
+        return self.alerts.notify(self.conn, self.config, post=post or self.post)
 
     def test_off_without_topic(self):
         from unittest import mock
         with mock.patch.object(self.alerts, "topic", return_value=None):
-            self.assertEqual(self.alerts.notify(self.conn, self.config, post=self.post), 0)
+            self.assertEqual(self.notify(), 0)
         self.assertIsNone(self.conn.execute("SELECT 1 FROM sqlite_master WHERE name='alerts'").fetchone())
 
-    def test_history_is_not_replayed_then_each_event_once(self):
-        self.add("0xold")
+    def test_outflow_alerts_once_and_history_is_not_replayed(self):
+        self.add("0xold", "out")
         self.assertEqual(self.notify(), 0)
-        self.add("0xpending", confirm=False)
-        self.assertEqual(self.notify(), 0)  # donations alert once confirmed
-        self.add("0xnew")
-        self.add("0xout", direction="out", confirm=False)
-        self.assertEqual(self.notify(), 2)
-        titles = [t for t, _, _ in self.sent]
-        self.assertIn("Scrollia: donation", titles)
-        self.assertIn(("Scrollia: funds LEFT a wallet", "urgent"), [(t, p) for t, _, p in self.sent])
-        self.assertIn("2.5 USDC", self.sent[0][1])
+        self.add("0xdonation", "in")
+        self.assertEqual(self.notify(), 0)  # donations are not alarms
+        self.add("0xnew", "out")
+        self.assertEqual(self.notify(), 1)
+        self.assertEqual(self.sent, [("Scrollia: funds LEFT a wallet", "urgent")])
         self.assertEqual(self.notify(), 0)
 
-    def test_problem_alerts_once_and_when_resolved(self):
+    def test_mismatch_alerts_once_and_when_resolved(self):
         self.notify()
         with store.Tx(self.conn):
             store.record_check(self.conn, "usdc-base", 1, 0)
         self.assertEqual(self.notify(), 1)
-        self.assertEqual(self.sent[0][2], "high")
         self.assertEqual(self.notify(), 0)
         with store.Tx(self.conn):
             store.record_check(self.conn, "usdc-base", 0, 0)
         self.assertEqual(self.notify(), 1)
         self.assertEqual(self.sent[0][0], "Scrollia: resolved")
 
-    def test_failing_only_if_the_latest_pass_failed_15_min_ago(self):
-        self.notify()
-        def run(ok_at, error_at):
-            self.conn.execute("INSERT OR REPLACE INTO runs VALUES ('usdc-base', ?, ?, 'SourceError: timed out')",
-                              (ok_at, error_at))
-        run("2026-12-09T10:00:00Z", "2026-12-09T09:00:00Z")  # old error, passing since
-        self.assertEqual(self.notify(), 0)
-        run("2026-12-09T10:00:00Z", "2026-12-09T10:05:00Z")  # failing since 10:00
-        self.assertEqual(self.notify(), 1)
-        self.assertIn("failing for over 15 min", self.sent[0][1])
-
     def test_failed_send_is_retried(self):
         self.notify()
-        self.add("0xnew")
+        self.add("0xnew", "out")
         def broken(*args):
             raise OSError("offline")
-        self.assertEqual(self.alerts.notify(self.conn, self.config, post=broken, log=lambda *a: None), 0)
+        self.assertEqual(self.notify(broken), 0)
         self.assertEqual(self.notify(), 1)
 
 
