@@ -166,11 +166,12 @@ python3 -m unittest discover tests    # watcher tests, no network
 - USD values are fixed at confirmation: stablecoins at par, BTC/ETH at the spot price with its source and time.
 - After every pass the ledger balance is compared with the balance the chain reports; a mismatch is recorded and shown by `status`.
 - Sender addresses are never stored, and `GET /donations/fund` publishes only balances and monthly totals, never single donations.
+- Unannounced networks: the EVM address is the same on every EVM chain, so funds can land on a network the page does not list (a bridge, a wrong network). Once an hour (`strays` in `assets.json`) the watcher reads only the balance of the native coin and a few verified stablecoins on about ten networks (`donations/strays.py`). Non-zero balances appear in `status` and as `other_networks` in `GET /donations/fund`, not in the totals. `watch --only strays` forces a check.
 - In production `scrollia-donations.timer` runs the watcher two minutes after the previous pass ends. `donations.db` lives only on the server; deployments back it up and never overwrite it.
 
 ### Monero
 
-A view key sees incoming payments only, so Monero is watched through a local, view-only `monero-wallet-rpc` (`donations/scrollia-monero-wallet.service`, `127.0.0.1:18083`, synced through a public node) and published as "total received", not as current holdings. It stays `"enabled": false` in `assets.json` until that wallet exists. One-time setup, by the owner, after a deploy has copied `donations/` to the server:
+A view key sees incoming payments only, so Monero is watched through a local, view-only `monero-wallet-rpc` (`donations/scrollia-monero-wallet.service`, `127.0.0.1:18083`, synced through a public node) and published as "total received", not as current holdings. It stays `"enabled": false` in `assets.json` until that wallet exists (enabled in production since 2026-12-09). One-time setup, by the owner, after a deploy has copied `donations/` to the server:
 
 ```bash
 ssh -t scrollia-server sudo bash /opt/scrollia-api/donations/monero-setup.sh

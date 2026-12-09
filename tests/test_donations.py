@@ -498,6 +498,90 @@ class PublicSummaryTest(Base):
         self.assertEqual(store.usd_value(21_000, 8, store.Decimal("46355.585")), 973)
 
 
+class StrayHttp:
+    """Balance-only JSON-RPC per network URL; `balances` maps (url, contract or None) → int."""
+
+    def __init__(self, balances: dict, down: set = frozenset()):
+        self.balances, self.down, self.calls = balances, down, []
+
+    def rpc(self, urls, method, params):
+        url = urls[0]
+        self.calls.append((url, method))
+        if url in self.down:
+            raise SourceError("rpc down")
+        if method == "eth_getBalance":
+            self.assert_me(params[0])
+            return hex(self.balances.get((url, None), 0))
+        if method == "eth_call":
+            self.assert_me("0x" + params[0]["data"][-40:])
+            return "0x" + format(self.balances.get((url, params[0]["to"]), 0), "064x")
+        raise AssertionError(method)
+
+    @staticmethod
+    def assert_me(address):
+        assert address.lower() == ME_EVM.lower(), address
+
+
+class StraysTest(Base):
+    ARB = "https://arbitrum-one-rpc.publicnode.com"
+    BSC = "https://bsc-rpc.publicnode.com"
+    BSC_USDT = "0x55d398326f99059fF775485246999027B3197955"
+
+    def config(self):
+        return {**only("usdc-base"), "strays": CONFIG["strays"]}
+
+    def test_hourly_balance_only_and_published(self):
+        from donations import strays
+        config = self.config()
+        http = StrayHttp({(self.ARB, None): 691_579_570_109_968, (self.BSC, self.BSC_USDT): 2 * 10**18})
+        logs = []
+        self.assertTrue(strays.due(self.conn, config))
+        self.assertEqual(strays.check(self.conn, config, http, logs.append), 2)
+        self.assertEqual({m for _, m in http.calls}, {"eth_getBalance", "eth_call"})
+        self.assertEqual(sum("FUNDS" in line for line in logs), 2)
+        self.assertFalse(strays.due(self.conn, config))  # not again within the hour
+        # Seen again: no new alert, first_seen kept.
+        logs.clear()
+        strays.check(self.conn, config, http, logs.append)
+        self.assertFalse(any("FUNDS" in line for line in logs))
+        start = asset("usdc-base")["start_block"]
+        watch(self.conn, only("usdc-base"), FakeHttp(Erc20Test.chain(Erc20Test(), start + 1000)), log=quiet)
+        others = store.fund_summary(self.conn, config)["other_networks"]
+        self.assertEqual(others, [{"network": "Arbitrum One", "symbol": "ETH", "balance": "0.000691579570109968"},
+                                  {"network": "BNB Smart Chain", "symbol": "USDT", "balance": "2"}])
+        # Moved away: the line disappears.
+        strays.check(self.conn, config, StrayHttp({}), quiet)
+        self.assertEqual(store.fund_summary(self.conn, config)["other_networks"], [])
+
+    def test_failing_network_keeps_last_balance_and_pass_healthy(self):
+        from donations import strays
+        config = self.config()
+        strays.check(self.conn, config, StrayHttp({(self.ARB, None): 5}), quiet)
+        strays.check(self.conn, config, StrayHttp({}, down={self.ARB}), quiet)
+        self.assertEqual([r["balance"] for r in store.strays(self.conn)], ["5"])
+        self.assertFalse(strays.due(self.conn, config))
+
+    def test_watch_runs_strays_only_when_due(self):
+        start = asset("usdc-base")["start_block"]
+        config = self.config()
+        chain = Erc20Test.chain(Erc20Test(), start + 1000)
+        http = FakeHttp(chain)
+        http.chain["token_balance"] = 1_500_000
+        # FakeHttp answers eth_getBalance/eth_call with the asset's balances: enough to see strays ran.
+        chain["eth_balance"] = 0
+        self.assertTrue(watch(self.conn, config, http, log=quiet))
+        self.assertIn("eth_getBalance", http.calls)
+        http.calls.clear()
+        watch(self.conn, config, http, log=quiet)
+        self.assertNotIn("eth_getBalance", http.calls)
+
+    def test_older_db_without_table(self):
+        import sqlite3
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        self.assertEqual(store.strays(conn), [])
+
+
 class ConfigTest(unittest.TestCase):
     def test_matches_web_config(self):
         web = Path(__file__).resolve().parents[2] / "scrollia-web" / "support" / "config.js"

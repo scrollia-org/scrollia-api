@@ -11,7 +11,7 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
-from . import store
+from . import store, strays
 from .sources import SOURCES, BtcSource, EthSource, Http, SourceError, usd_rate
 
 import os
@@ -141,4 +141,7 @@ def watch(conn, config: dict, http: Http | None = None, only: set[str] | None = 
             with store.Tx(conn):
                 store.record_run(conn, asset["id"], f"{type(exc).__name__}: {exc}")
             log(f"{asset['id']}: ERROR {type(exc).__name__}: {exc}")
+    # Unannounced networks: hourly, balance only. Never makes the pass unhealthy.
+    if (not only and strays.due(conn, config)) or (only and "strays" in only and config.get("strays")):
+        strays.check(conn, config, http, log)
     return healthy

@@ -64,6 +64,15 @@ CREATE TABLE IF NOT EXISTS checks (
     ledger_balance TEXT NOT NULL,
     ok INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS strays (
+    key TEXT PRIMARY KEY,
+    network TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    decimals INTEGER NOT NULL,
+    balance TEXT NOT NULL,
+    first_seen TEXT,
+    checked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runs (
     asset TEXT PRIMARY KEY,
     ok_at TEXT,
@@ -222,6 +231,28 @@ def record_run(conn, asset: str, error: str | None) -> None:
                      (asset, now(), error[:500]))
 
 
+def record_stray(conn, key: str, network: str, symbol: str, decimals: int, amount: int) -> bool:
+    """Store the latest balance on an unannounced network. True the first time it is non-zero."""
+    row = conn.execute("SELECT first_seen FROM strays WHERE key=?", (key,)).fetchone()
+    first = bool(amount) and not (row and row["first_seen"])
+    conn.execute(
+        "INSERT INTO strays (key, network, symbol, decimals, balance, first_seen, checked_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET network=excluded.network, "
+        "symbol=excluded.symbol, decimals=excluded.decimals, balance=excluded.balance, "
+        "first_seen=COALESCE(strays.first_seen, excluded.first_seen), checked_at=excluded.checked_at",
+        (key, network, symbol, decimals, str(amount), now() if amount else None, now()),
+    )
+    return first
+
+
+def strays(conn) -> list[sqlite3.Row]:
+    """Non-zero balances on unannounced networks (empty if the watcher never created the table)."""
+    try:
+        return conn.execute("SELECT * FROM strays WHERE balance != '0' ORDER BY network, symbol").fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
 def units(amount: int, decimals: int) -> str:
     """Integer minimal units → plain decimal string without trailing zeros."""
     value = Decimal(amount).scaleb(-decimals)
@@ -297,4 +328,7 @@ def fund_summary(conn, config: dict, stale_after: int = 900) -> dict | None:
         "totals": {"received": received_cents / 100},
         "months": [{"month": m, "in": c / 100} for m, c in sorted(months.items())],
         "assets": out,
+        # Funds sent through networks the page does not announce: same address, still Scrollia's.
+        "other_networks": [{"network": r["network"], "symbol": r["symbol"],
+                            "balance": units(int(r["balance"]), r["decimals"])} for r in strays(conn)],
     }

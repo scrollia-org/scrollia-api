@@ -1,6 +1,6 @@
 """Donation watcher CLI.
 
-    python3 -m donations watch [--only usdc-base,bitcoin] [--loop SECONDS]
+    python3 -m donations watch [--only usdc-base,bitcoin,strays] [--loop SECONDS]
     python3 -m donations status [--all]   # private record: every transfer, its tx and state
     python3 -m donations fund             # the public JSON served at GET /donations/fund
 """
@@ -31,6 +31,15 @@ def _status(conn, config: dict, show_all: bool) -> None:
         error = f"  last error {run['error_at']}: {run['error']}" if run and run["error"] else ""
         print(f"  {aid:<13} confirmed {confirmed:>14} {asset['symbol']:<4} chain {chain:>14}  {state:<8} "
               f"last ok {last}{error}")
+    others = store.strays(conn)
+    run = conn.execute("SELECT * FROM runs WHERE asset='strays'").fetchone()
+    checked = run["ok_at"] if run and run["ok_at"] else "never"
+    print(f"\nUnannounced networks (balance only, last check {checked})")
+    if not others:
+        print("  nothing")
+    for r in others:
+        print(f"  {r['network']:<16} {store.units(int(r['balance']), r['decimals']):>14} {r['symbol']:<5} "
+              f"first seen {r['first_seen']}")
     limit = "" if show_all else " LIMIT 20"
     rows = conn.execute(f"SELECT * FROM transfers ORDER BY id DESC{limit}").fetchall()
     print(f"\nTransfers ({'all' if show_all else 'latest 20'})")

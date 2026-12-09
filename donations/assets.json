@@ -100,5 +100,185 @@
       "restore_height": 3821600,
       "confirmations": 10
     }
-  ]
+  ],
+  "strays": {
+    "_comment": "Networks the support page does not announce. Same EVM address everywhere, so funds can land here by mistake (a bridge, a wrong network). Balance only, checked every `interval` seconds. Contracts verified on chain with symbol() and decimals() on 2026-12-09.",
+    "interval": 3600,
+    "address": "0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+    "networks": [
+      {
+        "id": "ethereum",
+        "network": "Ethereum Mainnet",
+        "rpc": [
+          "https://ethereum-rpc.publicnode.com",
+          "https://eth.drpc.org"
+        ],
+        "tokens": [
+          {
+            "symbol": "USDC",
+            "contract": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+            "decimals": 6
+          },
+          {
+            "symbol": "USDT",
+            "contract": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+            "decimals": 6
+          }
+        ]
+      },
+      {
+        "id": "base",
+        "network": "Base",
+        "rpc": [
+          "https://base-rpc.publicnode.com"
+        ],
+        "native": {
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "tokens": []
+      },
+      {
+        "id": "polygon",
+        "network": "Polygon PoS",
+        "rpc": [
+          "https://polygon-bor-rpc.publicnode.com"
+        ],
+        "native": {
+          "symbol": "POL",
+          "decimals": 18
+        },
+        "tokens": [
+          {
+            "symbol": "USDC.e",
+            "contract": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
+            "decimals": 6
+          },
+          {
+            "symbol": "USDT",
+            "contract": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+            "decimals": 6
+          }
+        ]
+      },
+      {
+        "id": "arbitrum",
+        "network": "Arbitrum One",
+        "rpc": [
+          "https://arbitrum-one-rpc.publicnode.com"
+        ],
+        "native": {
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "tokens": [
+          {
+            "symbol": "USDC",
+            "contract": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+            "decimals": 6
+          },
+          {
+            "symbol": "USDT",
+            "contract": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+            "decimals": 6
+          }
+        ]
+      },
+      {
+        "id": "optimism",
+        "network": "OP Mainnet",
+        "rpc": [
+          "https://optimism-rpc.publicnode.com"
+        ],
+        "native": {
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "tokens": [
+          {
+            "symbol": "USDC",
+            "contract": "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
+            "decimals": 6
+          }
+        ]
+      },
+      {
+        "id": "bsc",
+        "network": "BNB Smart Chain",
+        "rpc": [
+          "https://bsc-rpc.publicnode.com"
+        ],
+        "native": {
+          "symbol": "BNB",
+          "decimals": 18
+        },
+        "tokens": [
+          {
+            "symbol": "USDT",
+            "contract": "0x55d398326f99059fF775485246999027B3197955",
+            "decimals": 18
+          },
+          {
+            "symbol": "USDC",
+            "contract": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+            "decimals": 18
+          }
+        ]
+      },
+      {
+        "id": "avalanche",
+        "network": "Avalanche C-Chain",
+        "rpc": [
+          "https://avalanche-c-chain-rpc.publicnode.com"
+        ],
+        "native": {
+          "symbol": "AVAX",
+          "decimals": 18
+        },
+        "tokens": [
+          {
+            "symbol": "USDC",
+            "contract": "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
+            "decimals": 6
+          }
+        ]
+      },
+      {
+        "id": "linea",
+        "network": "Linea",
+        "rpc": [
+          "https://linea-rpc.publicnode.com"
+        ],
+        "native": {
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "tokens": []
+      },
+      {
+        "id": "zksync",
+        "network": "zkSync Era",
+        "rpc": [
+          "https://mainnet.era.zksync.io"
+        ],
+        "native": {
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "tokens": []
+      },
+      {
+        "id": "sonic",
+        "network": "Sonic",
+        "rpc": [
+          "https://rpc.soniclabs.com"
+        ],
+        "native": {
+          "symbol": "S",
+          "decimals": 18
+        },
+        "tokens": []
+      }
+    ]
+  }
 }
