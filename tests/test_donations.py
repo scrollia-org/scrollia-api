@@ -701,7 +701,7 @@ class ExpensesTest(Base):
                 prefix = "https://scrollia.org/"
                 if receipt["kind"] == "invoice" and web.exists():
                     self.assertTrue(receipt["url"].startswith(prefix), receipt)
-                    self.assertTrue((web / receipt["url"][len(prefix):]).is_file(), receipt)
+                    self.assertTrue((web / receipt["url"][len(prefix):].split("?")[0]).is_file(), receipt)
         text = expenses.PATH.read_text()
         self.assertNotRegex(text, r"IN-\d{6,}|PDS\.|COS-|@|•{2,}|\d{4} ?\d{4} ?\d{4}")
         for estimate in data["estimates"]:

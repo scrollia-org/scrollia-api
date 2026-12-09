@@ -18,7 +18,7 @@
         "zh": "Google Play 开发者账号（一次性费用）"
       },
       "receipts": [
-        {"kind": "invoice", "url": "https://scrollia.org/support/receipts/google-play-developer-2025.png"}
+        {"kind": "invoice", "url": "https://scrollia.org/support/receipts/google-play-developer-2025.png?v=1"}
       ]
     },
     {
@@ -37,7 +37,7 @@
         "zh": "scrollia.org 域名一年（Cloudflare）"
       },
       "receipts": [
-        {"kind": "invoice", "url": "https://scrollia.org/support/receipts/domain-scrollia-org-2026.png"},
+        {"kind": "invoice", "url": "https://scrollia.org/support/receipts/domain-scrollia-org-2026.png?v=1"},
         {"kind": "registry", "url": "https://rdap.publicinterestregistry.org/rdap/domain/scrollia.org"}
       ]
     }
