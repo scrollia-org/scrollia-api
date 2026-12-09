@@ -2,11 +2,13 @@
 
 `expenses.json` holds two kinds of entries:
 
-- invoices: a dated amount with a public (or redacted) receipt;
+- invoices: a dated amount with its receipts (a redacted invoice, a public record);
 - estimates: costs without a bill (the server's electricity and a share of the
   home internet connection). Their monthly amount comes from published averages
-  and is prorated by day from `since` until today, so nobody types a figure each
-  month and anyone can redo the arithmetic from the parameters shown.
+  is charged once per calendar month from `since` until today (the first and
+  the current month by their share of days), one ledger row per month, so
+  nobody types a figure each month and anyone can redo the arithmetic from the
+  parameters, which are published once per estimate.
 
 Amounts are handled in integer cents. `paid_by` says who paid: the founder out
 of pocket, or the donation fund. Donations are never reduced by costs the
@@ -21,7 +23,6 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
 PATH = Path(__file__).with_name("expenses.json")
-DAYS_PER_MONTH = Decimal("30.436875")  # 365.2425 / 12: a "month" in the estimate parameters
 
 
 def load(path: Path | None = None) -> dict:
@@ -44,23 +45,29 @@ def monthly_usd(estimate: dict) -> Decimal:
 
 
 def _months(start: date, end: date):
-    """(month "YYYY-MM", days of [start, end] inside it) for every month touched."""
+    """(first day, last day) of [start, end] inside every month it touches."""
     year, month = start.year, start.month
     while (year, month) <= (end.year, end.month):
-        first = date(year, month, 1)
-        last = date(year, month, calendar.monthrange(year, month)[1])
-        days = (min(last, end) - max(first, start)).days + 1
-        if days > 0:
-            yield f"{year:04d}-{month:02d}", days
+        first = max(date(year, month, 1), start)
+        last = min(date(year, month, calendar.monthrange(year, month)[1]), end)
+        if first <= last:
+            yield first, last
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
 
 
-def _estimate_by_month(estimate: dict, today: date) -> dict[str, int]:
+def _estimate_by_month(estimate: dict, today: date) -> list[tuple[date, date, int]]:
+    """(first day, last day, cents) per month: one ledger row each. A whole month
+    costs exactly the monthly figure; the first and the current one, the share of
+    their calendar days covered."""
     start = date.fromisoformat(estimate["since"])
     end = date.fromisoformat(estimate["until"]) if estimate.get("until") else today
-    daily = monthly_usd(estimate) / DAYS_PER_MONTH
-    return {m: int((daily * days * 100).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
-            for m, days in _months(start, min(end, today))}
+    monthly = monthly_usd(estimate)
+    rows = []
+    for first, last in _months(start, min(end, today)):
+        in_month = calendar.monthrange(first.year, first.month)[1]
+        share = Decimal((last - first).days + 1) / in_month
+        rows.append((first, last, int((monthly * share * 100).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))))
+    return rows
 
 
 def _params(estimate: dict) -> dict:
@@ -86,20 +93,31 @@ def summarize(data: dict | None, today: date | None = None) -> dict | None:
         founder += amount if item["paid_by"] == "founder" else 0
         months[item["date"][:7]] = months.get(item["date"][:7], 0) + amount
         movements.append({"date": item["date"], "label": item["label"], "kind": item["kind"],
-                          "amount": amount / 100, "receipt": item.get("receipt"), "paid_by": item["paid_by"]})
+                          "amount": amount / 100, "receipts": item.get("receipts", []), "paid_by": item["paid_by"]})
+    methods = []
+    grouped: dict[tuple, dict] = {}
     for estimate in data.get("estimates", []):
-        by_month = _estimate_by_month(estimate, today)
-        if not by_month:
+        rows = _estimate_by_month(estimate, today)
+        if not rows:
             continue
-        total = sum(by_month.values())
-        spent += total
-        founder += total if estimate["paid_by"] == "founder" else 0
-        for month, value in by_month.items():
-            months[month] = months.get(month, 0) + value
-        last = min(date.fromisoformat(estimate["until"]) if estimate.get("until") else today, today)
-        movements.append({
-            "date": estimate["since"], "until": last.isoformat(), "estimate": estimate["id"],
-            "kind": estimate["kind"], "amount": total / 100, "paid_by": estimate["paid_by"],
+        group = estimate.get("group", estimate["id"])
+        for first, last, value in rows:
+            spent += value
+            founder += value if estimate["paid_by"] == "founder" else 0
+            months[first.isoformat()[:7]] = months.get(first.isoformat()[:7], 0) + value
+            # Estimates of one group (electricity + internet = hosting) share a row per month.
+            key = (group, first.isoformat()[:7], estimate["paid_by"])
+            row = grouped.get(key)
+            if row is None:
+                row = grouped[key] = {"date": first.isoformat(), "until": last.isoformat(), "estimate": group,
+                                      "kind": estimate["kind"], "amount": 0, "paid_by": estimate["paid_by"], "parts": {}}
+                movements.append(row)
+            row["date"], row["until"] = min(row["date"], first.isoformat()), max(row["until"], last.isoformat())
+            row["parts"][estimate["id"]] = value / 100
+            row["amount"] = round(row["amount"] + value / 100, 2)
+        # How the monthly figure is built, published once rather than on every row.
+        methods.append({
+            "id": estimate["id"], "group": estimate.get("group", estimate["id"]), "since": estimate["since"],
             "monthly": float(monthly_usd(estimate).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)),
             "params": _params(estimate), "sources": estimate.get("sources", []),
         })
@@ -112,5 +130,6 @@ def summarize(data: dict | None, today: date | None = None) -> dict | None:
         "since": first,
         "chart_since": data.get("chart_since"),
         "movements": movements,
+        "estimates": methods,
         "unmeasured": data.get("unmeasured", []),
     }

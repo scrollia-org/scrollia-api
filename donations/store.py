@@ -362,6 +362,7 @@ def fund_summary(conn, config: dict, stale_after: int = 900, today=None) -> dict
                              for m in _month_range(start, current)]
         summary["costs_since"] = costs["since"]
         summary["movements"] = costs["movements"]
+        summary["estimates"] = costs["estimates"]
         summary["unmeasured"] = costs["unmeasured"]
     return summary
 

@@ -1,5 +1,5 @@
 {
-  "_comment": "Public costs of Scrollia (docs/BACKLOG.md, «Gastos en Cuentas claras»). Invoices carry no personal data: never put invoice numbers, card digits or names here, and link only receipts that are public or redacted. Estimates have no receipt; their monthly amount is computed from the parameters below, prorated by day, from `since` until today. `paid_by`: founder (out of pocket) or fund (from donations).",
+  "_comment": "Public costs of Scrollia (docs/BACKLOG.md, «Gastos en Cuentas claras»). Invoices carry no personal data: never put invoice numbers, card digits or names here, and link only receipts that are public or redacted. `receipts`: `invoice` (a redacted copy served by the web under support/receipts/, without invoice number, tax code, card or billing details) and `registry` (a public record). Estimates have no receipt; their monthly amount is computed from the parameters below, prorated by day, from `since` until today. `paid_by`: founder (out of pocket) or fund (from donations).",
   "chart_since": "2026-05",
   "invoices": [
     {
@@ -17,7 +17,9 @@
         "pt": "Conta de desenvolvedor do Google Play (taxa única)",
         "zh": "Google Play 开发者账号（一次性费用）"
       },
-      "receipt": null
+      "receipts": [
+        {"kind": "invoice", "url": "https://scrollia.org/support/receipts/google-play-developer-2025.png"}
+      ]
     },
     {
       "id": "domain-2026",
@@ -34,13 +36,16 @@
         "pt": "Domínio scrollia.org, um ano (Cloudflare)",
         "zh": "scrollia.org 域名一年（Cloudflare）"
       },
-      "receipt": "https://rdap.org/domain/scrollia.org"
+      "receipts": [
+        {"kind": "invoice", "url": "https://scrollia.org/support/receipts/domain-scrollia-org-2026.png"},
+        {"kind": "registry", "url": "https://rdap.publicinterestregistry.org/rdap/domain/scrollia.org"}
+      ]
     }
   ],
   "estimates": [
     {
       "id": "energy",
-      "kind": "server",
+      "kind": "server", "group": "hosting",
       "since": "2026-05-18",
       "paid_by": "founder",
       "watts": 10,
@@ -53,7 +58,7 @@
     },
     {
       "id": "internet",
-      "kind": "server",
+      "kind": "server", "group": "hosting",
       "since": "2026-05-18",
       "paid_by": "founder",
       "server_gb_per_month": 37.3,

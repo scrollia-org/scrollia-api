@@ -611,9 +611,9 @@ class ExpensesTest(Base):
         "chart_since": "2026-05",
         "invoices": [
             {"id": "play", "date": "2025-09-10", "kind": "platform", "amount": 25.0, "paid_by": "founder",
-             "label": {"en": "Play"}, "receipt": None},
+             "label": {"en": "Play"}, "receipts": []},
             {"id": "future", "date": "2027-05-18", "kind": "domain", "amount": 10.0, "paid_by": "founder",
-             "label": {"en": "Renewal"}, "receipt": None},
+             "label": {"en": "Renewal"}, "receipts": []},
         ],
         "estimates": [
             {"id": "energy", "kind": "server", "since": "2026-05-18", "paid_by": "founder",
@@ -634,18 +634,40 @@ class ExpensesTest(Base):
         from datetime import date
         from donations import expenses
         costs = expenses.summarize(self.DATA, today=date(2026, 7, 31))
-        # May: 14 of 31 days; June and July: whole calendar months, prorated by day.
+        # May: 14 of its 31 days; June and July: whole months at the monthly figure.
         self.assertEqual(list(costs["months"]), ["2025-09", "2026-05", "2026-06", "2026-07"])
-        energy_may = round(1.3286 / 30.436875 * 14 * 100)
-        internet_may = round(37.3 / 711 * 75 / 30.436875 * 14 * 100)
+        energy_may = round(1.3286 * 14 / 31 * 100)
+        internet_may = round(37.3 / 711 * 75 * 14 / 31 * 100)
         self.assertEqual(costs["months"]["2026-05"], energy_may + internet_may)
+        self.assertEqual(costs["months"]["2026-06"], costs["months"]["2026-07"])  # 30 or 31 days alike
+        self.assertEqual(costs["months"]["2026-06"], round(1.3286 * 100) + round(37.3 / 711 * 75 * 100))
         self.assertEqual(costs["spent"], sum(costs["months"].values()))
         self.assertNotIn("Renewal", repr(costs))
         # Internet was paid by the fund here: the founder covered the rest.
-        internet = next(m for m in costs["movements"] if m.get("estimate") == "internet")
-        self.assertEqual(costs["paid_by_founder"], costs["spent"] - round(internet["amount"] * 100))
+        internet = [m for m in costs["movements"] if m.get("estimate") == "internet"]
+        self.assertEqual(costs["paid_by_founder"], costs["spent"] - sum(round(m["amount"] * 100) for m in internet))
         self.assertEqual(costs["since"], "2025-09-10")
-        self.assertEqual(internet["until"], "2026-07-31")
+        # One row per month, newest first, each with the days it covers.
+        self.assertEqual([(m["date"], m["until"]) for m in internet],
+                         [("2026-07-01", "2026-07-31"), ("2026-06-01", "2026-06-30"), ("2026-05-18", "2026-05-31")])
+        self.assertEqual(round(internet[-1]["amount"] * 100), internet_may)
+        # The method is published once per estimate, not on every row.
+        self.assertNotIn("params", internet[0])
+        self.assertEqual([e["id"] for e in costs["estimates"]], ["energy", "internet"])
+        self.assertEqual(costs["estimates"][1]["monthly"], 3.93)
+
+    def test_grouped_estimates_share_one_row_per_month(self):
+        from datetime import date
+        from donations import expenses
+        data = {"estimates": [{**e, "group": "hosting", "paid_by": "founder"} for e in self.DATA["estimates"]]}
+        costs = expenses.summarize(data, today=date(2026, 7, 31))
+        rows = costs["movements"]
+        self.assertEqual([(m["estimate"], m["date"][:7]) for m in rows],
+                         [("hosting", "2026-07"), ("hosting", "2026-06"), ("hosting", "2026-05")])
+        self.assertEqual(sorted(rows[0]["parts"]), ["energy", "internet"])
+        self.assertAlmostEqual(rows[0]["amount"], sum(rows[0]["parts"].values()))
+        self.assertEqual(round(sum(m["amount"] for m in rows) * 100), costs["spent"])
+        self.assertEqual([e["group"] for e in costs["estimates"]], ["hosting", "hosting"])
 
     def test_summary_merges_costs_with_live_months(self):
         from datetime import date
@@ -671,8 +693,17 @@ class ExpensesTest(Base):
         for item in data["invoices"]:
             self.assertEqual(set(item["label"]), {"es", "en", "de", "fr", "it", "pt", "zh"}, item["id"])
             self.assertIn(item["paid_by"], {"founder", "fund"})
+            for receipt in item["receipts"]:
+                self.assertIn(receipt["kind"], {"invoice", "registry"})
+                self.assertTrue(receipt["url"].startswith("https://"), receipt)
+                # A redacted invoice copy must exist in the web checkout it is served from.
+                web = Path(__file__).resolve().parents[2] / "scrollia-web"
+                prefix = "https://scrollia.org/"
+                if receipt["kind"] == "invoice" and web.exists():
+                    self.assertTrue(receipt["url"].startswith(prefix), receipt)
+                    self.assertTrue((web / receipt["url"][len(prefix):]).is_file(), receipt)
         text = expenses.PATH.read_text()
-        self.assertNotRegex(text, r"IN-\d{6,}|PDS\.|@|•{2,}|\d{4} ?\d{4} ?\d{4}")
+        self.assertNotRegex(text, r"IN-\d{6,}|PDS\.|COS-|@|•{2,}|\d{4} ?\d{4} ?\d{4}")
         for estimate in data["estimates"]:
             self.assertTrue(estimate["sources"], estimate["id"])
             self.assertGreater(expenses.monthly_usd(estimate), 0)
