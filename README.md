@@ -75,7 +75,7 @@ The API opens the catalog read-only and reloads its in-memory snapshot when the 
 | `GET /site` | Catalog totals, language counts, featured works and recent additions |
 | `GET /share/book` | Metadata-rich HTML for link-preview crawlers |
 | `GET /catalog/manifest.json` | Universal catalog manifest with file sizes and SHA-256 hashes |
-| `GET /donations/fund` | Public donation aggregates: balance per wallet and monthly USD received; `503` before the first watcher pass |
+| `GET /donations/fund` | Public donation aggregates: balance per wallet, monthly USD in and out, and the project's costs; `503` before the first watcher pass |
 | `GET /health` | Service health |
 
 Only works and editions exposed by the `catalog_works` and `catalog_editions` SQLite views are public. Unknown or unavailable ids return `404`; editions not free in the visitor's country return `451` where applicable.
@@ -167,6 +167,7 @@ python3 -m unittest discover tests    # watcher tests, no network
 - After every pass the ledger balance is compared with the balance the chain reports; a mismatch is recorded and shown by `status`.
 - Sender addresses are never stored, and `GET /donations/fund` publishes only balances and monthly totals, never single donations.
 - Unannounced networks: the EVM address is the same on every EVM chain, so funds can land on a network the page does not list (a bridge, a wrong network). Once an hour (`strays` in `assets.json`) the watcher reads only the balance of the native coin and a few verified stablecoins on about ten networks (`donations/strays.py`). Each change is booked as a movement without a transaction hash: a rise is money received, valued at the price when detected; a fall is an outflow. These wallets appear in `status` and in `GET /donations/fund` like the announced ones and count in the totals. `watch --only strays` forces a check.
+- Costs: `donations/expenses.json` lists invoices (date, label in every UI language, amount, who paid, a public or redacted receipt) and self-hosting estimates (electricity and a share of the home connection, from published US averages with their sources). `donations/expenses.py` prorates the estimates by day up to today. `GET /donations/fund` then adds `totals.spent`, `totals.paid_by_founder`, monthly `out`, `movements`, `costs_since` and `unmeasured` (AI tokens). Never put invoice numbers, card digits or names in that file.
 - In production `scrollia-donations.timer` runs the watcher two minutes after the previous pass ends. `donations.db` lives only on the server; deployments back it up and never overwrite it.
 
 ### Monero

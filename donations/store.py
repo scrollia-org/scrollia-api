@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
+from . import expenses
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = Path(os.environ.get("SCROLLIA_DONATIONS_DB", BASE_DIR / "donations.db"))
 SCHEMA_VERSION = 1
@@ -286,7 +288,7 @@ def _parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def fund_summary(conn, config: dict, stale_after: int = 900) -> dict | None:
+def fund_summary(conn, config: dict, stale_after: int = 900, today=None) -> dict | None:
     """Public aggregates only: balances per asset and monthly USD totals of what
     came in. No transaction hashes, dates or amounts of single donations."""
     runs = {r["asset"]: r for r in conn.execute("SELECT * FROM runs")}
@@ -338,7 +340,7 @@ def fund_summary(conn, config: dict, stale_after: int = 900) -> dict | None:
         })
     stale = len(ok_times) < len(watched) or \
         (datetime.now(timezone.utc) - _parse_time(updated)).total_seconds() > stale_after
-    return {
+    summary = {
         "currency": "USD",
         "since": config.get("since", "")[:7],
         "updated": updated,
@@ -348,6 +350,29 @@ def fund_summary(conn, config: dict, stale_after: int = 900) -> dict | None:
         "months": [{"month": m, "in": c / 100} for m, c in sorted(months.items())],
         "assets": out,
     }
+    costs = expenses.summarize(config.get("expenses"), today)
+    if costs:
+        current = (today or datetime.now(timezone.utc).date()).isoformat()[:7]
+        spent_by_month = costs["months"]
+        start = min([m for m in (costs["chart_since"],) if m] + list(months) or [current])
+        summary["totals"]["spent"] = costs["spent"] / 100
+        summary["totals"]["paid_by_founder"] = costs["paid_by_founder"] / 100
+        # Every month from the chart start, so a month without movements shows as empty, not skipped.
+        summary["months"] = [{"month": m, "in": months.get(m, 0) / 100, "out": spent_by_month.get(m, 0) / 100}
+                             for m in _month_range(start, current)]
+        summary["costs_since"] = costs["since"]
+        summary["movements"] = costs["movements"]
+        summary["unmeasured"] = costs["unmeasured"]
+    return summary
+
+
+def _month_range(start: str, end: str) -> list[str]:
+    year, month = map(int, start.split("-"))
+    out = []
+    while f"{year:04d}-{month:02d}" <= end:
+        out.append(f"{year:04d}-{month:02d}")
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return out
 
 
 def _stray_assets(conn, config: dict) -> list[dict]:

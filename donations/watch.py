@@ -24,6 +24,10 @@ def load_config(path: Path | None = None, include_disabled: bool = False) -> dic
     """Assets with "enabled": false (Monero until its view-only wallet runs on
     the server) are neither watched nor published."""
     config = json.loads(Path(path or CONFIG_PATH).read_text())
+    # Costs live beside the assets (donations/expenses.json); only GET /donations/fund uses them.
+    expenses_path = Path(path or CONFIG_PATH).with_name("expenses.json")
+    if expenses_path.exists():
+        config["expenses"] = json.loads(expenses_path.read_text())
     if not include_disabled:
         config["assets"] = [a for a in config["assets"] if a.get("enabled", True)]
     return config

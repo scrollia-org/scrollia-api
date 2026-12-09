@@ -606,6 +606,78 @@ class StraysTest(Base):
         self.assertEqual(store.strays(conn), [])
 
 
+class ExpensesTest(Base):
+    DATA = {
+        "chart_since": "2026-05",
+        "invoices": [
+            {"id": "play", "date": "2025-09-10", "kind": "platform", "amount": 25.0, "paid_by": "founder",
+             "label": {"en": "Play"}, "receipt": None},
+            {"id": "future", "date": "2027-05-18", "kind": "domain", "amount": 10.0, "paid_by": "founder",
+             "label": {"en": "Renewal"}, "receipt": None},
+        ],
+        "estimates": [
+            {"id": "energy", "kind": "server", "since": "2026-05-18", "paid_by": "founder",
+             "watts": 10, "hours_per_month": 730, "usd_per_kwh": 0.182, "sources": ["https://eia.example"]},
+            {"id": "internet", "kind": "server", "since": "2026-05-18", "paid_by": "fund",
+             "server_gb_per_month": 37.3, "household_gb_per_month": 711.0, "plan_usd_per_month": 75.0},
+        ],
+        "unmeasured": ["ai"],
+    }
+
+    def test_monthly_from_published_parameters(self):
+        from donations import expenses
+        energy, internet = self.DATA["estimates"]
+        self.assertEqual(round(expenses.monthly_usd(energy), 4), round(store.Decimal("1.3286"), 4))
+        self.assertEqual(round(expenses.monthly_usd(internet), 2), store.Decimal("3.93"))
+
+    def test_prorated_by_day_and_future_invoices_skipped(self):
+        from datetime import date
+        from donations import expenses
+        costs = expenses.summarize(self.DATA, today=date(2026, 7, 31))
+        # May: 14 of 31 days; June and July: whole calendar months, prorated by day.
+        self.assertEqual(list(costs["months"]), ["2025-09", "2026-05", "2026-06", "2026-07"])
+        energy_may = round(1.3286 / 30.436875 * 14 * 100)
+        internet_may = round(37.3 / 711 * 75 / 30.436875 * 14 * 100)
+        self.assertEqual(costs["months"]["2026-05"], energy_may + internet_may)
+        self.assertEqual(costs["spent"], sum(costs["months"].values()))
+        self.assertNotIn("Renewal", repr(costs))
+        # Internet was paid by the fund here: the founder covered the rest.
+        internet = next(m for m in costs["movements"] if m.get("estimate") == "internet")
+        self.assertEqual(costs["paid_by_founder"], costs["spent"] - round(internet["amount"] * 100))
+        self.assertEqual(costs["since"], "2025-09-10")
+        self.assertEqual(internet["until"], "2026-07-31")
+
+    def test_summary_merges_costs_with_live_months(self):
+        from datetime import date
+        start = asset("usdc-base")["start_block"]
+        watch(self.conn, only("usdc-base"), FakeHttp(Erc20Test.chain(Erc20Test(), start + 1000)), log=quiet)
+        config = {**only("usdc-base"), "expenses": self.DATA}
+        today = date.today()
+        summary = store.fund_summary(self.conn, config, today=today)
+        months = [m["month"] for m in summary["months"]]
+        self.assertEqual(months[0], "2026-05")
+        self.assertEqual(months[-1], today.isoformat()[:7])
+        self.assertEqual(len(months), len(set(months)))
+        self.assertTrue(all("out" in m and "in" in m for m in summary["months"]))
+        self.assertEqual(summary["totals"]["received"], 1.5)
+        self.assertGreater(summary["totals"]["spent"], 25)
+        self.assertEqual(summary["unmeasured"], ["ai"])
+        self.assertEqual(summary["costs_since"], "2025-09-10")
+
+    def test_published_file_is_complete_and_private(self):
+        import re
+        from donations import expenses
+        data = expenses.load()
+        for item in data["invoices"]:
+            self.assertEqual(set(item["label"]), {"es", "en", "de", "fr", "it", "pt", "zh"}, item["id"])
+            self.assertIn(item["paid_by"], {"founder", "fund"})
+        text = expenses.PATH.read_text()
+        self.assertNotRegex(text, r"IN-\d{6,}|PDS\.|@|•{2,}|\d{4} ?\d{4} ?\d{4}")
+        for estimate in data["estimates"]:
+            self.assertTrue(estimate["sources"], estimate["id"])
+            self.assertGreater(expenses.monthly_usd(estimate), 0)
+
+
 class ConfigTest(unittest.TestCase):
     def test_matches_web_config(self):
         web = Path(__file__).resolve().parents[2] / "scrollia-web" / "support" / "config.js"

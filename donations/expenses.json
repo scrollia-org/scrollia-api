@@ -1,0 +1,72 @@
+{
+  "_comment": "Public costs of Scrollia (docs/BACKLOG.md, «Gastos en Cuentas claras»). Invoices carry no personal data: never put invoice numbers, card digits or names here, and link only receipts that are public or redacted. Estimates have no receipt; their monthly amount is computed from the parameters below, prorated by day, from `since` until today. `paid_by`: founder (out of pocket) or fund (from donations).",
+  "chart_since": "2026-05",
+  "invoices": [
+    {
+      "id": "google-play-developer",
+      "date": "2025-09-10",
+      "kind": "platform",
+      "amount": 25.0,
+      "paid_by": "founder",
+      "label": {
+        "es": "Cuenta de desarrollador de Google Play (pago único)",
+        "en": "Google Play developer account (one-off fee)",
+        "de": "Google-Play-Entwicklerkonto (einmalige Gebühr)",
+        "fr": "Compte développeur Google Play (frais uniques)",
+        "it": "Account sviluppatore Google Play (quota una tantum)",
+        "pt": "Conta de desenvolvedor do Google Play (taxa única)",
+        "zh": "Google Play 开发者账号（一次性费用）"
+      },
+      "receipt": null
+    },
+    {
+      "id": "domain-2026",
+      "date": "2026-05-18",
+      "kind": "domain",
+      "amount": 7.5,
+      "paid_by": "founder",
+      "label": {
+        "es": "Dominio scrollia.org, un año (Cloudflare)",
+        "en": "scrollia.org domain, one year (Cloudflare)",
+        "de": "Domain scrollia.org, ein Jahr (Cloudflare)",
+        "fr": "Domaine scrollia.org, un an (Cloudflare)",
+        "it": "Dominio scrollia.org, un anno (Cloudflare)",
+        "pt": "Domínio scrollia.org, um ano (Cloudflare)",
+        "zh": "scrollia.org 域名一年（Cloudflare）"
+      },
+      "receipt": "https://rdap.org/domain/scrollia.org"
+    }
+  ],
+  "estimates": [
+    {
+      "id": "energy",
+      "kind": "server",
+      "since": "2026-05-18",
+      "paid_by": "founder",
+      "watts": 10,
+      "hours_per_month": 730,
+      "usd_per_kwh": 0.182,
+      "_note": "Self-hosted laptop (AMD E1-1500) idling; 10 W assumed until measured. Price: EIA Short-Term Energy Outlook, average US residential price 18.2 ¢/kWh for 2026 (checked 2026-12-09).",
+      "sources": [
+        "https://www.eia.gov/outlooks/steo/report/elec_coal_renew.php"
+      ]
+    },
+    {
+      "id": "internet",
+      "kind": "server",
+      "since": "2026-05-18",
+      "paid_by": "founder",
+      "server_gb_per_month": 37.3,
+      "household_gb_per_month": 711.0,
+      "plan_usd_per_month": 75.0,
+      "_note": "Share of a home connection = server traffic / average US household traffic. Server: 57.3 GB in + 4.6 GB out over 50.6 days on eno1 (measured 2026-12-09, inflated by deploys). Household: OpenVault OVBI 2Q26 average, 711.0 GB/month. Plan: BroadbandNow national average, $75/month (checked 2026-12-09).",
+      "sources": [
+        "https://openvault.com/ovbi-upstream-growth-nears-20-yoy-tops-downstream-increase-by-3x/",
+        "https://broadbandnow.com/guides/home-internet-cost-2026"
+      ]
+    }
+  ],
+  "unmeasured": [
+    "ai"
+  ]
+}
