@@ -1,0 +1,3 @@
+# Install as /etc/sudoers.d/scrollia-publish (root:root 440); check with visudo -c.
+# Routine deploy without the sudo password (money hardening, docs/BACKLOG.md).
+scrollia ALL=(root) NOPASSWD: /usr/local/sbin/scrollia-publish web, /usr/local/sbin/scrollia-publish restart-api

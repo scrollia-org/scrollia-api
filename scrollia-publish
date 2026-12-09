@@ -1,0 +1,22 @@
+#!/bin/sh
+# Install on scrollia-server as /usr/local/sbin/scrollia-publish (root:root 755),
+# with scrollia-publish.sudoers as /etc/sudoers.d/scrollia-publish (440).
+# Routine deploy steps the deploy account may run with sudo and no password
+# (/etc/sudoers.d/scrollia-publish). Fixed actions only, no free arguments.
+# Installing systemd units or nginx config is root-equivalent, so it stays
+# behind the sudo password (scripts/deploy-prod.sh asks for it when they change).
+set -eu
+case "${1:-}" in
+  web)
+    # No symlinks, devices or ownership from the staging copy: plain files only.
+    rsync -rt --delete --no-links --chown=root:root --chmod=D755,F644 \
+      /home/scrollia/web-staging/ /var/www/scrollia/
+    ;;
+  restart-api)
+    systemctl restart scrollia-api.service
+    ;;
+  *)
+    echo "usage: scrollia-publish web|restart-api" >&2
+    exit 2
+    ;;
+esac
