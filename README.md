@@ -151,7 +151,7 @@ Book texts, edition metadata and cover artwork are not part of this repository a
 
 ## Donations
 
-Scrollia receives donations at fixed public addresses (USDC on Base and Polygon, USDT on TRON, BTC, ETH and Monero). The `donations` package watches them read-only: it holds no keys and uses public, keyless endpoints (publicnode JSON-RPC, Blockscout, Blockstream/mempool.space Esplora, TronGrid, Coinbase spot prices), sequentially and with a pause between requests.
+Scrollia receives donations at fixed public addresses (USDC on Base and Polygon, USDT on TRON and Polygon, BTC, ETH and Monero). The `donations` package watches them read-only: it holds no keys and uses public, keyless endpoints (publicnode JSON-RPC, Blockscout, Blockstream/mempool.space Esplora, TronGrid, Coinbase spot prices), sequentially and with a pause between requests.
 
 ```bash
 python3 -m donations watch            # one pass over every asset (exit 2 if one failed or did not reconcile)

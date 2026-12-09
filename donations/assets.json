@@ -53,6 +53,24 @@
       "confirmations": 20
     },
     {
+      "id": "usdt-polygon",
+      "explorer": "https://polygonscan.com/token/0xc2132D05D31c914a87C6611C10748AEb04B58e8F?a=0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+      "symbol": "USDT",
+      "network": "Polygon PoS",
+      "kind": "erc20",
+      "decimals": 6,
+      "usd": "par",
+      "address": "0x80671F0056Bd35Af460DA0F1e92Cd84A02352439",
+      "contract": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+      "rpc": [
+        "https://polygon-bor-rpc.publicnode.com",
+        "https://polygon.drpc.org"
+      ],
+      "start_block": 98597403,
+      "max_span": 10000,
+      "confirmations": 64
+    },
+    {
       "id": "bitcoin",
       "explorer": "https://mempool.space/address/bc1qrdse3662q9ytkc3kll55a583my803yjg58wtn0",
       "symbol": "BTC",
@@ -154,11 +172,6 @@
           {
             "symbol": "USDC.e",
             "contract": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
-            "decimals": 6
-          },
-          {
-            "symbol": "USDT",
-            "contract": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
             "decimals": 6
           }
         ],
