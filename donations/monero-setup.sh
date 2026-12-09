@@ -15,7 +15,7 @@ SHA256=143522112e46ff2a878e96986302da732fa51a34411e4a3a75e75c3775f82978
 PRIMARY=46XyUFsmtwkAzhkHTgHk4gEgKe7QtEekgcVmnMrMcTPEVp4yibg82XJbFa7DpR7PDVL2eRyKXtMhcModbjPNUXNQUsuJtLk
 SUBADDRESS_1=8C7WbaeNzHg8kxfCvYuY7U8e7SS6tnxQt3dYMx86wCB3HgwYcn66itxRvnNsbJz7UyhUQT14Bg8SyG3MbajuoXCc9pRDmWV
 RESTORE_HEIGHT=3821600   # one day before the wallet was created (2026-12-07)
-DIR=/opt/scrollia-api/monero
+DIR=/var/lib/scrollia/monero
 PORT=18084               # temporary RPC used only while creating the wallet
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
@@ -34,7 +34,9 @@ fi
 if [ -e "$DIR/scrollia-view" ]; then
   echo "$DIR/scrollia-view already exists; delete it first to recreate"; exit 1
 fi
-install -d -m 700 -o scrollia -g scrollia "$DIR"
+id scrollia-app >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/scrollia --no-create-home --shell /usr/sbin/nologin scrollia-app
+install -d -m 750 -o scrollia-app -g scrollia-app /var/lib/scrollia
+install -d -m 700 -o scrollia-app -g scrollia-app "$DIR"
 
 if [ -n "${1:-}" ]; then
   VIEWKEY=$(tr -d ' \n\r' < "$1"); shred -u "$1" 2>/dev/null || rm -f "$1"
@@ -45,11 +47,11 @@ fi
 
 umask 077
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$DIR/password"
-chown scrollia:scrollia "$DIR/password"
+chown scrollia-app:scrollia-app "$DIR/password"
 PASSWORD=$(cat "$DIR/password")
 
 echo "==> create the view-only wallet"
-sudo -u scrollia /opt/monero/monero-wallet-rpc --wallet-dir "$DIR" --offline \
+sudo -u scrollia-app /opt/monero/monero-wallet-rpc --wallet-dir "$DIR" --offline \
   --rpc-bind-ip 127.0.0.1 --rpc-bind-port "$PORT" --disable-rpc-login --non-interactive \
   --log-file "$DIR/setup.log" >/dev/null 2>&1 &
 RPC_PID=$!

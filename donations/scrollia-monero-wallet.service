@@ -5,24 +5,29 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=scrollia
+User=scrollia-app
+Group=scrollia-app
 # View-only: the wallet holds the secret view key, never the spend key, so it
 # can see incoming payments and cannot move funds. The view key is meant to be
 # public (docs/BACKLOG.md), which is why plain localhost RPC is acceptable.
 # Remote node: untrusted mode; switch --daemon-address if it goes away
 # (alternatives: xmr-node.cakewallet.com:18081, nodes.hashvault.pro:18081).
 ExecStart=/opt/monero/monero-wallet-rpc \
-  --wallet-file /opt/scrollia-api/monero/scrollia-view \
-  --password-file /opt/scrollia-api/monero/password \
+  --wallet-file /var/lib/scrollia/monero/scrollia-view \
+  --password-file /var/lib/scrollia/monero/password \
   --daemon-address node.sethforprivacy.com:18089 --untrusted-daemon \
   --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18083 --disable-rpc-login \
-  --non-interactive --log-file /opt/scrollia-api/monero/wallet-rpc.log --max-log-files 2
+  --non-interactive --log-file /var/lib/scrollia/monero/wallet-rpc.log --max-log-files 2
 Restart=always
 RestartSec=10
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/opt/scrollia-api/monero
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/scrollia/monero
 
 [Install]
 WantedBy=multi-user.target
