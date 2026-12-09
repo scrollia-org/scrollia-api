@@ -87,7 +87,7 @@
     },
     {
       "id": "monero",
-      "enabled": false,
+      "enabled": true,
       "symbol": "XMR",
       "network": "Monero",
       "kind": "xmr",

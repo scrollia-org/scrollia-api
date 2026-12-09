@@ -448,9 +448,16 @@ class MoneroTest(Base):
         self.assertTrue(watch(self.conn, self.config(), http, log=quiet))
         self.assertEqual(self.transfers()[0]["status"], "dropped")
 
-    def test_disabled_until_wallet_runs(self):
-        self.assertNotIn("monero", [a["id"] for a in load_config()["assets"]])
-        self.assertFalse(asset("monero")["enabled"])
+    def test_disabled_assets_are_skipped(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "assets.json"
+            data = load_config(include_disabled=True)
+            for a in data["assets"]:
+                a["enabled"] = a["id"] != "monero"
+            path.write_text(json.dumps(data))
+            self.assertNotIn("monero", [a["id"] for a in load_config(path)["assets"]])
+            self.assertIn("monero", [a["id"] for a in load_config(path, include_disabled=True)["assets"]])
 
 
 class HttpTest(unittest.TestCase):

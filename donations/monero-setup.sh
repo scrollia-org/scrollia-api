@@ -82,7 +82,8 @@ systemctl daemon-reload
 systemctl enable --now scrollia-monero-wallet
 sleep 15
 printf '{"jsonrpc":"2.0","id":0,"method":"get_height"}' \
-  | curl -fsS --data @- -H 'content-type: application/json' http://127.0.0.1:18083/json_rpc; echo
+  | curl -fsS -m 10 --data @- -H 'content-type: application/json' http://127.0.0.1:18083/json_rpc \
+  || echo "(the wallet RPC does not answer during its first sync; that is expected)"; echo
 cat <<EOF
 
 Done. The wallet syncs from block $RESTORE_HEIGHT through a public node (a few minutes).
