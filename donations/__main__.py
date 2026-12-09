@@ -19,6 +19,8 @@ from .watch import load_config, watch
 
 def _status(conn, config: dict, show_all: bool) -> None:
     decimals = {a["id"]: a for a in config["assets"]}
+    decimals.update({f"stray:{r['key']}": {"decimals": r["decimals"], "symbol": r["symbol"]}
+                     for r in conn.execute("SELECT * FROM strays")})
     print("Balances (ledger vs chain at last check)")
     for asset in config["assets"]:
         aid = asset["id"]

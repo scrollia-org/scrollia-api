@@ -245,6 +245,23 @@ def record_stray(conn, key: str, network: str, symbol: str, decimals: int, amoun
     return first
 
 
+def record_balance_change(conn, asset: str, delta: int, usd: tuple | None) -> None:
+    """A balance change on an unannounced network, booked as a confirmed movement.
+    There is no transaction hash: the key is the detection time."""
+    at = now()
+    cents = rate = source = fx_at = None
+    if usd:
+        cents, rate, source, fx_at = usd
+    cur = conn.execute(
+        """INSERT INTO transfers (asset, tx_hash, log_index, direction, amount, status, block, block_time,
+                                  first_seen, confirmed_at, usd_cents, fx_rate, fx_source, fx_at)
+           VALUES (?, ?, 0, ?, ?, 'confirmed', NULL, ?, ?, ?, ?, ?, ?, ?)""",
+        (asset, f"balance@{at}", "in" if delta > 0 else "out", str(abs(delta)), at, at, at,
+         cents, rate, source, fx_at),
+    )
+    _event(conn, cur.lastrowid, CONFIRMED, None, "balance change on an unannounced network")
+
+
 def strays(conn) -> list[sqlite3.Row]:
     """Non-zero balances on unannounced networks (empty if the watcher never created the table)."""
     try:
@@ -273,8 +290,9 @@ def fund_summary(conn, config: dict, stale_after: int = 900) -> dict | None:
     """Public aggregates only: balances per asset and monthly USD totals of what
     came in. No transaction hashes, dates or amounts of single donations."""
     runs = {r["asset"]: r for r in conn.execute("SELECT * FROM runs")}
-    assets = config["assets"]
-    ok_times = [runs[a["id"]]["ok_at"] for a in assets if a["id"] in runs and runs[a["id"]]["ok_at"]]
+    watched = config["assets"]
+    ok_times = [runs[a["id"]]["ok_at"] for a in watched if a["id"] in runs and runs[a["id"]]["ok_at"]]
+    assets = watched + _stray_assets(conn, config)
     if not ok_times:
         return None
     updated = min(ok_times)  # the oldest successful check among the watched assets
@@ -303,7 +321,8 @@ def fund_summary(conn, config: dict, stale_after: int = 900) -> dict | None:
             received_cents += row["usd_cents"]
             month = (row["block_time"] or row["confirmed_at"])[:7]
             months[month] = months.get(month, 0) + row["usd_cents"]
-        check = conn.execute("SELECT ok FROM checks WHERE asset=? ORDER BY id DESC LIMIT 1", (aid,)).fetchone()
+        check = {"ok": True} if asset.get("stray") else \
+            conn.execute("SELECT ok FROM checks WHERE asset=? ORDER BY id DESC LIMIT 1", (aid,)).fetchone()
         out.append({
             "id": aid,
             "symbol": asset["symbol"],
@@ -317,7 +336,7 @@ def fund_summary(conn, config: dict, stale_after: int = 900) -> dict | None:
             # Monero view keys see income only: balance is "received" there.
             "incoming_only": bool(asset.get("incoming_only")),
         })
-    stale = len(ok_times) < len(assets) or \
+    stale = len(ok_times) < len(watched) or \
         (datetime.now(timezone.utc) - _parse_time(updated)).total_seconds() > stale_after
     return {
         "currency": "USD",
@@ -328,7 +347,23 @@ def fund_summary(conn, config: dict, stale_after: int = 900) -> dict | None:
         "totals": {"received": received_cents / 100},
         "months": [{"month": m, "in": c / 100} for m, c in sorted(months.items())],
         "assets": out,
-        # Funds sent through networks the page does not announce: same address, still Scrollia's.
-        "other_networks": [{"network": r["network"], "symbol": r["symbol"],
-                            "balance": units(int(r["balance"]), r["decimals"])} for r in strays(conn)],
     }
+
+
+def _stray_assets(conn, config: dict) -> list[dict]:
+    """Unannounced networks that ever held funds, shaped like watched assets.
+    Same address, still Scrollia's money: they count like any other wallet."""
+    explorers = {n["id"]: n.get("explorer") for n in (config.get("strays") or {}).get("networks", [])}
+    address = (config.get("strays") or {}).get("address", "")
+    try:
+        rows = conn.execute("SELECT * FROM strays WHERE first_seen IS NOT NULL ORDER BY network, symbol").fetchall()
+    except sqlite3.OperationalError:
+        return []
+    out = []
+    for r in rows:
+        network_id = r["key"].split(":", 1)[0]
+        template = explorers.get(network_id)
+        out.append({"id": f"stray:{r['key']}", "symbol": r["symbol"], "network": r["network"],
+                    "decimals": r["decimals"], "explorer": template.format(address=address) if template else None,
+                    "stray": True})
+    return out

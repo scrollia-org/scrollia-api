@@ -7,16 +7,18 @@ the address on each listed network, the native coin and a few verified
 stablecoins: one eth_getBalance or eth_call each, sequential, with the same
 pauses as the rest of the watcher.
 
-No transfer detail: what matters is that nothing arrives unseen. Non-zero
-balances are recorded in donations.db (`strays`), shown by
-`python3 -m donations status`, and published as one aggregate line.
+No transfer detail: each change of balance is booked as one movement (a rise
+is money received, valued when detected), so these funds count in the public
+totals and appear as wallet rows like the announced networks. What is lost is
+only the transaction hash of each single payment.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from . import store
-from .sources import Http, SourceError
+from .sources import Http, SourceError, usd_rate
 
 BALANCE_OF = "0x70a08231"
 RUN_KEY = "strays"
@@ -49,28 +51,66 @@ def due(conn, config: dict) -> bool:
     return (datetime.now(timezone.utc) - last).total_seconds() >= strays.get("interval", 3600)
 
 
+def asset_id(network: dict, item: dict) -> str:
+    return f"stray:{network['id']}:{item['symbol']}"
+
+
+def _usd(http: Http, item: dict, amount: int, rates: dict) -> tuple | None:
+    symbol = item.get("usd", "par" if item["contract"] else item["symbol"])
+    if symbol == "par":
+        rate, source = Decimal(1), "par"
+    else:
+        if symbol not in rates:
+            try:
+                rates[symbol] = usd_rate(http, symbol)
+            except (SourceError, KeyError, ValueError) as exc:
+                rates[symbol] = None
+        if rates[symbol] is None:
+            return None
+        rate, source = rates[symbol]
+    return store.usd_value(amount, item["decimals"], rate), str(rate), source, store.now()
+
+
 def check(conn, config: dict, http: Http, log=print) -> int:
-    """Refresh every stray balance. Returns how many holdings are non-zero.
-    A failing network keeps its previous row and is retried next time."""
+    """Refresh every stray balance and book each change as a movement.
+
+    A rise is booked as money received, valued at the price when it is detected
+    (at most `interval` late), so it counts in the totals like any donation and
+    does not drift with the market later. A fall is an outflow. The ledger thus
+    always equals the balance. Returns how many holdings are non-zero. A failing
+    network keeps its previous state and is retried next time."""
     strays = config["strays"]
     address = strays["address"]
     found = failed = 0
+    rates: dict = {}
     for network in strays["networks"]:
         for item in _holdings(network):
             key = f"{network['id']}:{item['symbol']}"
+            aid = asset_id(network, item)
             try:
                 amount = _balance(http, network["rpc"], address, item["contract"])
             except (SourceError, KeyError, ValueError, TypeError) as exc:
                 failed += 1
                 log(f"  strays {key}: ERROR {exc}")
                 continue
+            delta = amount - store.balance(conn, aid, include_pending=False)
+            usd = _usd(http, item, delta, rates) if delta > 0 else None
+            # Earlier rises whose price was unavailable get one now.
+            missing = [(r["id"], _usd(http, item, int(r["amount"]), rates)) for r in conn.execute(
+                "SELECT id, amount FROM transfers WHERE asset=? AND direction='in' AND usd_cents IS NULL",
+                (aid,)).fetchall()]
             with store.Tx(conn):
                 first = store.record_stray(conn, key, network["network"], item["symbol"], item["decimals"], amount)
+                if delta:
+                    store.record_balance_change(conn, aid, delta, usd)
+                for transfer_id, value in missing:
+                    if value:
+                        store.set_usd(conn, transfer_id, value)
+            if delta:
+                log(f"  strays: {'+' if delta > 0 else ''}{store.units(delta, item['decimals'])} {item['symbol']} "
+                    f"on {network['network']}{' (first funds there)' if first else ''}")
             if amount:
                 found += 1
-                if first:
-                    log(f"  strays: FUNDS on an unannounced network: {store.units(amount, item['decimals'])} "
-                        f"{item['symbol']} on {network['network']}")
     with store.Tx(conn):
         # ok_at moves even when a network failed, so a dead RPC is retried hourly, not every pass.
         store.record_run(conn, RUN_KEY, None)

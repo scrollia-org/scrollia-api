@@ -517,6 +517,9 @@ class StrayHttp:
             return "0x" + format(self.balances.get((url, params[0]["to"]), 0), "064x")
         raise AssertionError(method)
 
+    def get(self, url, params=None, missing_ok=False):
+        return {"data": {"amount": "1000"}}
+
     @staticmethod
     def assert_me(address):
         assert address.lower() == ME_EVM.lower(), address
@@ -530,28 +533,49 @@ class StraysTest(Base):
     def config(self):
         return {**only("usdc-base"), "strays": CONFIG["strays"]}
 
-    def test_hourly_balance_only_and_published(self):
+    def test_balance_changes_are_booked_and_counted(self):
         from donations import strays
         config = self.config()
         http = StrayHttp({(self.ARB, None): 691_579_570_109_968, (self.BSC, self.BSC_USDT): 2 * 10**18})
+        http.get = lambda url, params=None, missing_ok=False: {"data": {"amount": "1413.15"}}
         logs = []
         self.assertTrue(strays.due(self.conn, config))
         self.assertEqual(strays.check(self.conn, config, http, logs.append), 2)
         self.assertEqual({m for _, m in http.calls}, {"eth_getBalance", "eth_call"})
-        self.assertEqual(sum("FUNDS" in line for line in logs), 2)
+        self.assertEqual(sum("first funds" in line for line in logs), 2)
         self.assertFalse(strays.due(self.conn, config))  # not again within the hour
-        # Seen again: no new alert, first_seen kept.
-        logs.clear()
-        strays.check(self.conn, config, http, logs.append)
-        self.assertFalse(any("FUNDS" in line for line in logs))
+        # Same balance again: nothing new booked.
+        strays.check(self.conn, config, http, quiet)
+        self.assertEqual(len(self.transfers()), 2)
         start = asset("usdc-base")["start_block"]
         watch(self.conn, only("usdc-base"), FakeHttp(Erc20Test.chain(Erc20Test(), start + 1000)), log=quiet)
-        others = store.fund_summary(self.conn, config)["other_networks"]
-        self.assertEqual(others, [{"network": "Arbitrum One", "symbol": "ETH", "balance": "0.000691579570109968"},
-                                  {"network": "BNB Smart Chain", "symbol": "USDT", "balance": "2"}])
-        # Moved away: the line disappears.
-        strays.check(self.conn, config, StrayHttp({}), quiet)
-        self.assertEqual(store.fund_summary(self.conn, config)["other_networks"], [])
+        summary = store.fund_summary(self.conn, config)
+        rows = {a["id"]: a for a in summary["assets"]}
+        arb = rows["stray:arbitrum:ETH"]
+        self.assertEqual((arb["network"], arb["balance"], arb["received"], arb["reconciled"]),
+                         ("Arbitrum One", "0.000691579570109968", "0.000691579570109968", True))
+        self.assertEqual(arb["explorer"], f"https://arbiscan.io/address/{ME_EVM}")
+        self.assertEqual(rows["stray:bsc:USDT"]["balance"], "2")
+        # 1.50 USDC on Base + 2 USDT (par) + 0.000691… ETH × 1413.15 = 0.98
+        self.assertEqual(summary["totals"]["received"], 1.5 + 2 + 0.98)
+        self.assertFalse(summary["stale"])  # unannounced networks do not need watcher runs
+        # Moved away: an outflow, received stays.
+        strays.check(self.conn, config, StrayHttp({(self.BSC, self.BSC_USDT): 2 * 10**18}), quiet)
+        arb = {a["id"]: a for a in store.fund_summary(self.conn, config)["assets"]}["stray:arbitrum:ETH"]
+        self.assertEqual((arb["balance"], arb["received"]), ("0", "0.000691579570109968"))
+
+    def test_price_missing_then_filled(self):
+        from donations import strays
+        config = self.config()
+        http = StrayHttp({(self.ARB, None): 10**15})
+        def down(*_a, **_k):
+            raise SourceError("coinbase down")
+        http.get = down
+        strays.check(self.conn, config, http, quiet)
+        self.assertIsNone(self.transfers()[0]["usd_cents"])
+        http.get = lambda url, params=None, missing_ok=False: {"data": {"amount": "2000"}}
+        strays.check(self.conn, config, http, quiet)
+        self.assertEqual([r["usd_cents"] for r in self.transfers()], [200])
 
     def test_failing_network_keeps_last_balance_and_pass_healthy(self):
         from donations import strays

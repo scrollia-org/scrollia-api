@@ -166,7 +166,7 @@ python3 -m unittest discover tests    # watcher tests, no network
 - USD values are fixed at confirmation: stablecoins at par, BTC/ETH at the spot price with its source and time.
 - After every pass the ledger balance is compared with the balance the chain reports; a mismatch is recorded and shown by `status`.
 - Sender addresses are never stored, and `GET /donations/fund` publishes only balances and monthly totals, never single donations.
-- Unannounced networks: the EVM address is the same on every EVM chain, so funds can land on a network the page does not list (a bridge, a wrong network). Once an hour (`strays` in `assets.json`) the watcher reads only the balance of the native coin and a few verified stablecoins on about ten networks (`donations/strays.py`). Non-zero balances appear in `status` and as `other_networks` in `GET /donations/fund`, not in the totals. `watch --only strays` forces a check.
+- Unannounced networks: the EVM address is the same on every EVM chain, so funds can land on a network the page does not list (a bridge, a wrong network). Once an hour (`strays` in `assets.json`) the watcher reads only the balance of the native coin and a few verified stablecoins on about ten networks (`donations/strays.py`). Each change is booked as a movement without a transaction hash: a rise is money received, valued at the price when detected; a fall is an outflow. These wallets appear in `status` and in `GET /donations/fund` like the announced ones and count in the totals. `watch --only strays` forces a check.
 - In production `scrollia-donations.timer` runs the watcher two minutes after the previous pass ends. `donations.db` lives only on the server; deployments back it up and never overwrite it.
 
 ### Monero
