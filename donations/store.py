@@ -338,6 +338,13 @@ def fund_summary(conn, config: dict, stale_after: int = 900, today=None) -> dict
             # Monero view keys see income only: balance is "received" there.
             "incoming_only": bool(asset.get("incoming_only")),
         })
+    from . import kofi  # card and PayPal donations: gross, in USD (donations/kofi.py)
+    kofi_row, kofi_months = kofi.summary(conn)
+    if kofi_row:
+        out.append(kofi_row)
+        for m, c in kofi_months.items():
+            months[m] = months.get(m, 0) + c
+            received_cents += c
     stale = len(ok_times) < len(watched) or \
         (datetime.now(timezone.utc) - _parse_time(updated)).total_seconds() > stale_after
     summary = {

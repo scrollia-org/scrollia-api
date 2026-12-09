@@ -1155,6 +1155,26 @@ def get_site(request: Request, limit: int = Query(12, ge=1, le=100)):
     }
 
 
+@app.post("/donations/webhooks/kofi")
+async def kofi_webhook(request: Request):
+    """Ko-fi payment notifications (donations/kofi.py). 200 only once stored, so
+    Ko-fi retries anything we could not save; duplicates are ignored."""
+    from urllib.parse import parse_qs
+    from donations import kofi
+    body = await request.body()
+    if len(body) > 64_000:
+        raise HTTPException(status_code=413)
+    raw = parse_qs(body.decode("utf-8", "replace")).get("data", [""])[0]
+    conn = donation_store.connect()
+    try:
+        kofi.record(conn, raw)
+    except kofi.Rejected:
+        raise HTTPException(status_code=400, detail="rejected")
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
 @app.get("/donations/fund")
 def get_donation_fund():
     """Public aggregates of the donation addresses, kept by `python3 -m donations

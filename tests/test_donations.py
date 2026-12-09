@@ -769,6 +769,56 @@ class AlertsTest(Base):
         self.assertEqual(self.notify(), 1)
 
 
+class KofiTest(Base):
+    """Ko-fi webhook: token, idempotency, no personal data, USD in the summary."""
+
+    def setUp(self):
+        super().setUp()
+        import json
+        from unittest import mock
+        from donations import kofi
+        self.kofi = kofi
+        token = Path(self.tmp.name) / "kofi-token"
+        token.write_text("a1b2c3d4-0000-0000-0000-000000000000\n")
+        patcher = mock.patch.object(kofi, "TOKEN_FILE", token)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.payload = lambda **kw: json.dumps({
+            "verification_token": "a1b2c3d4-0000-0000-0000-000000000000", "message_id": "m1",
+            "timestamp": "2026-12-09T20:00:00Z", "type": "Donation", "from_name": "Ana",
+            "message": "hola", "email": "ana@example.com", "amount": "1.00", "currency": "USD", **kw})
+
+    def test_stores_once_without_personal_data(self):
+        self.assertTrue(self.kofi.record(self.conn, self.payload()))
+        self.assertFalse(self.kofi.record(self.conn, self.payload()))  # Ko-fi retry
+        rows = [tuple(r) for r in self.conn.execute("SELECT * FROM kofi")]
+        self.assertEqual(rows, [("m1", "2026-12-09T20:00:00Z", "Donation", 100, "USD")])
+
+    def test_rejects_bad_token_amount_or_payload(self):
+        for bad in (self.payload(verification_token="x"), self.payload(amount="0"), "{", ""):
+            with self.assertRaises(self.kofi.Rejected):
+                self.kofi.record(self.conn, bad)
+        with mock_token(self.kofi, None):
+            with self.assertRaises(self.kofi.Rejected):
+                self.kofi.record(self.conn, self.payload())
+
+    def test_usd_counts_in_the_fund_summary(self):
+        self.kofi.record(self.conn, self.payload(amount="3.50"))
+        self.kofi.record(self.conn, self.payload(message_id="m2", currency="EUR"))
+        with store.Tx(self.conn):
+            store.record_run(self.conn, "usdc-base", None)
+        summary = store.fund_summary(self.conn, only("usdc-base"), today=None)
+        row = next(a for a in summary["assets"] if a["id"] == "kofi")
+        self.assertEqual((row["received"], row["network"], row["incoming_only"]), ("3.50", "Ko-fi", True))
+        self.assertEqual(summary["totals"]["received"], 3.5)
+        self.assertNotIn("Ana", str(summary))
+
+
+def mock_token(kofi, value):
+    from unittest import mock
+    return mock.patch.object(kofi, "_token", return_value=value)
+
+
 class ConfigTest(unittest.TestCase):
     def test_matches_web_config(self):
         web = Path(__file__).resolve().parents[2] / "scrollia-web" / "support" / "config.js"
