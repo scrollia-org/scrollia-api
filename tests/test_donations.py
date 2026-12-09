@@ -794,6 +794,11 @@ class KofiTest(Base):
         rows = [tuple(r) for r in self.conn.execute("SELECT * FROM kofi")]
         self.assertEqual(rows, [("m1", "2026-12-09T20:00:00Z", "Donation", 100, "USD")])
 
+    def test_ko_fi_test_payments_are_not_counted(self):
+        self.assertFalse(self.kofi.record(self.conn, self.payload(
+            kofi_transaction_id="00000000-1111-2222-3333-444444444444")))
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM sqlite_master WHERE name='kofi'").fetchone()[0], 0)
+
     def test_rejects_bad_token_amount_or_payload(self):
         for bad in (self.payload(verification_token="x"), self.payload(amount="0"), "{", ""):
             with self.assertRaises(self.kofi.Rejected):

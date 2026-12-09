@@ -17,6 +17,8 @@ from pathlib import Path
 
 from . import store
 
+# Ko-fi's "Send test" buttons on its webhooks page send this transaction id.
+TEST_TRANSACTION = "00000000-1111-2222-3333-444444444444"
 TOKEN_FILE = Path(os.environ.get("SCROLLIA_KOFI_TOKEN_FILE")
                   or Path(__file__).resolve().parent.parent / "kofi-token")
 SCHEMA = """CREATE TABLE IF NOT EXISTS kofi (
@@ -51,6 +53,8 @@ def record(conn, raw: str) -> bool:
     token = _token()
     if not token or not hmac.compare_digest(str(data.get("verification_token", "")), token):
         raise Rejected("bad token")
+    if data.get("kofi_transaction_id") == TEST_TRANSACTION:
+        return False  # acknowledged so Ko-fi does not retry, never counted
     if cents <= 0:
         raise Rejected("bad amount")
     conn.execute(SCHEMA)
