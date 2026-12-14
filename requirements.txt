@@ -1,2 +1,30 @@
-fastapi>=0.115
-uvicorn[standard]>=0.30
+# Exact versions, including transitive dependencies, so a deploy never picks up
+# an unreviewed release (docs/THREAT-MODEL.md: the API also serves donations).
+# To upgrade: install the new versions in .venv, run the tests, then
+# `pip freeze` and review the diff before committing.
+
+# Direct dependencies
+fastapi==0.163.1
+uvicorn[standard]==0.54.0
+
+# fastapi
+annotated-doc==0.0.6
+annotated-types==0.8.0
+anyio==4.16.0
+idna==3.20
+opentelemetry-api==1.45.2
+pydantic==2.14.3
+pydantic_core==2.50.4
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+
+# uvicorn[standard]
+click==8.5.1
+h11==0.16.0
+httptools==0.9.0
+python-dotenv==1.2.4
+PyYAML==6.0.3
+uvloop==0.23.0
+watchfiles==1.3.0
+websockets==17.4
