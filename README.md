@@ -137,7 +137,7 @@ These files are ignored so a public source repository cannot accidentally publis
 
 ## Production configuration
 
-`nginx-api.conf` and `scrollia-api.service` document the production reverse proxy, rate limits and uvicorn service. The private Scrollia workspace deploys the source and generated catalog separately; generated book artifacts are never committed.
+`nginx-api.conf`, `nginx-web.conf`, `nginx-preview-bots.conf` (the user agents that get `/share/book` instead of `book.html`) and `scrollia-api.service` document the production reverse proxy, rate limits and uvicorn service. The private Scrollia workspace deploys the source and generated catalog separately; generated book artifacts are never committed.
 
 The API, the donation watcher and the Monero wallet run as `scrollia-app`, a system account without sudo or login shell, under a systemd sandbox. Code and the read-only catalog (`/opt/scrollia-api`) belong to the deploy account. Mutable data lives in `/var/lib/scrollia` (`stats.db`, `community.db`, `donations.db`, `monero/`), set through `SCROLLIA_STATS_DB`, `SCROLLIA_COMMUNITY_DB` and `SCROLLIA_DONATIONS_DB`. It requires daily off-site backups and must never be overwritten by a deployment.
 
