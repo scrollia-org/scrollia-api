@@ -2,7 +2,7 @@
 
 Run before every production deploy so crawlers see every work page:
 
-    python3 -m pipeline.sitemap
+    python3 sitemap.py
 
 Reads catalog_works from scrollia.db (same set GET /books serves). The web
 repo also has tools/sitemap.mjs for regenerating against a live API when the
@@ -11,13 +11,14 @@ DB is not at hand.
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 from datetime import date
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from .common import API_DIR, DB_PATH
-
+API_DIR = Path(__file__).resolve().parent
+DB_PATH = Path(os.environ.get("SCROLLIA_DB", API_DIR / "scrollia.db"))
 WEB_DIR = API_DIR.parent / "scrollia-web"
 SITE = "https://scrollia.org"
 

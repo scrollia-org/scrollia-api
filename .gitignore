@@ -4,26 +4,12 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Catalog inputs and editorial metadata live outside git
-/catalog.json
-/editions.json
-/curation.json
-/merges-report.md
-/pipeline/canon.json
-/pipeline/overrides.json
-
-# Books, covers, content store and working copies
+# The catalog and its files (README.md, "Catalog")
+/data/
 /books/
 /covers/
-/editions/
-/content/
-/workspace/
-
-# Generated catalogs, caches and databases
-/pipeline_cache/
 /scrollia.db
 /scrollia.db-*
-/scrollia-deploy.db
 /stats.db
 /stats.db-*
 /community.db

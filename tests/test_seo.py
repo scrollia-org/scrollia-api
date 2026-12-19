@@ -2,10 +2,9 @@ import unittest
 from pathlib import Path
 
 from main import share_page
-from pipeline.common import API_DIR
 
 
-WEB_DIR = API_DIR.parent / "scrollia-web"
+WEB_DIR = Path(__file__).resolve().parents[2] / "scrollia-web"
 
 
 class ShareMetadataTest(unittest.TestCase):

@@ -9,10 +9,18 @@ import json
 import os
 from datetime import date
 
-from pipeline.rights import UNKNOWN_COUNTRIES, is_unknown_country, normalize_country
-
 # Local override for tests (ISO 3166-1 alpha-2, or XX for universals-only).
 ENV_COUNTRY = "SCROLLIA_COUNTRY"
+# Cloudflare placeholders for "country unknown": only universal editions.
+UNKNOWN_COUNTRIES = frozenset({"", "XX", "T1", "A1", "A2", "O1"})
+
+
+def normalize_country(code: str | None) -> str:
+    return (code or "").strip().upper()
+
+
+def is_unknown_country(code: str | None) -> bool:
+    return normalize_country(code) in UNKNOWN_COUNTRIES
 
 
 def request_country(request) -> str:
@@ -28,7 +36,7 @@ def request_country(request) -> str:
 def edition_free_in_country(edition: dict, country: str, today: date | None = None) -> bool:
     """Whether a catalog edition row/dict may be served in `country` today.
 
-    Uses `available_since` / `available_since_json` from the pipeline when
+    Uses `available_since` / `available_since_json` from the catalog when
     present; falls back to `universal_since` for unknown countries, unlisted
     countries, or editions without a map (legacy Gutenberg rows).
     """
@@ -43,16 +51,9 @@ def edition_free_in_country(edition: dict, country: str, today: date | None = No
         available = json.loads(raw) if isinstance(raw, str) else raw
     available = available or {}
 
-    c = normalize_country(country)
-    # Country not in the rules table → strict worldwide test.
-    from pipeline.rights import RULES
-    if c not in (RULES.get("countries") or {}) or not isinstance(
-            (RULES.get("countries") or {}).get(c), dict):
-        return bool(uni and uni <= today_s)
-
-    since = available.get(c)
+    since = available.get(normalize_country(country))
     if since is None:
-        # No per-country date: only serve if already universal (conservative).
+        # No date for this country: only serve if already universal (conservative).
         return bool(uni and uni <= today_s)
     return since <= today_s
 

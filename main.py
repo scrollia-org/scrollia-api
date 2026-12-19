@@ -1,9 +1,9 @@
 """Scrollia API v2 — works-based catalog served from SQLite.
 
-Serves the curated catalog of public-domain classics built by the content
-pipeline (pipeline/, see README.md) with the JSON shape the Android app
+Serves a curated catalog of public-domain classics (a SQLite database, see
+schema.sql, with its books/ and covers/ beside it) with the JSON shape the Android app
 expects (Gutendex-compatible BookSet), plus the EPUBs and covers as static
-files. See README.md for the API and pipeline overview.
+files. See README.md for the API overview.
 
 Catalog model: Gutenberg ids are EDITIONS; /books returns one entry per WORK,
 with its `editions` ({id, title, languages, download_count, formats}) and
@@ -12,13 +12,12 @@ that language and promotes that edition to the top-level view; requesting
 `/books?ids=<edition_id>` likewise promotes the requested edition, so clients
 referencing edition ids keep working.
 
-Data access: the pipeline owns scrollia.db and rebuilds/replaces it
-out-of-band; the API only reads the catalog_works / catalog_editions views
+Data access: scrollia.db is built and replaced out-of-band; the API only reads the catalog_works / catalog_editions views
 (whitelisted + verified + enriched) through a read-only connection
 (mode=ro, PRAGMA query_only). The catalog is small (a few thousand works) and
 every /books filter scans it, so it is loaded into memory as a snapshot and
 re-loaded when the database file (or its WAL) changes on disk — no restart
-needed after the pipeline runs.
+needed after a catalog update.
 """
 from __future__ import annotations
 
@@ -56,7 +55,8 @@ from stats import (
 )
 
 BASE_DIR = Path(__file__).parent
-DB_PATH = Path(os.environ.get("SCROLLIA_DB", BASE_DIR / "scrollia.db"))
+DB_PATH = Path(os.environ.get("SCROLLIA_DB", BASE_DIR / "scrollia.db")).resolve()
+DATA_DIR = DB_PATH.parent  # the catalog names books/ and covers/ relative to itself
 PUBLIC_BASE = os.environ.get("SCROLLIA_PUBLIC_BASE", "https://api.scrollia.org").rstrip("/")
 SITE_BASE = os.environ.get("SCROLLIA_SITE_BASE", "https://scrollia.org").rstrip("/")
 PAGE_SIZE = 10  # Gutendex's shape; the app relies on it
@@ -68,7 +68,6 @@ CACHE_HEADERS = {"Cache-Control": "public, max-age=86400"}
 PRIVATE_CACHE = {"Cache-Control": "private, max-age=3600", "Vary": "CF-IPCountry"}
 SHARE_CACHE_HEADERS = {"Cache-Control": "private, max-age=3600", "Vary": "CF-IPCountry"}
 NO_STORE = {"Cache-Control": "no-store", "Vary": "CF-IPCountry"}
-COUNTRY_VARY = {"Vary": "CF-IPCountry"}
 
 init_stats()
 ratings.init()
@@ -122,7 +121,7 @@ class Catalog:
         self.works = works          # Gutendex-shaped work entries, by popularity
         self.records = records      # work id -> full work record (/works/{id})
         self.editions = editions    # edition id -> served edition row (files, work)
-        self.work_covers = work_covers  # work id -> cover file, relative to repos/scrollia-api
+        self.work_covers = work_covers  # work id -> cover file, relative to DATA_DIR
 
 
 _lock = threading.Lock()
@@ -687,8 +686,8 @@ def get_categories(request: Request, languages: str | None = None, search: str |
 def _served_file(relative: str | None) -> Path | None:
     if not relative:
         return None
-    path = (BASE_DIR / relative).resolve()
-    if BASE_DIR.resolve() not in path.parents or not path.is_file():
+    path = (DATA_DIR / relative).resolve()
+    if DATA_DIR not in path.parents or not path.is_file():
         return None
     return path
 
