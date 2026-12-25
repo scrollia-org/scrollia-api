@@ -37,6 +37,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+import accounts
 import ratings
 from donations import store as donation_store
 from donations.watch import load_config as donation_config
@@ -72,6 +73,7 @@ NO_STORE = {"Cache-Control": "no-store", "Vary": "CF-IPCountry"}
 
 init_stats()
 ratings.init()
+accounts.init()
 
 # Top-level work fields replaced by the promoted edition's values.
 EDITION_FIELDS = ("id", "title", "formats", "download_count")
@@ -87,13 +89,13 @@ ATTRIBUTION_OWN_AI = {
 
 app = FastAPI(title="Scrollia API", version="0.5.0")
 
-# Public catalog without cookies or accounts: any origin may read it, and the
-# rating endpoints accept a pseudonymous bearer token created by the browser.
+# Public catalog without cookies: any origin may read it. Ratings accept a
+# pseudonymous bearer token created by the browser; accounts, a session token.
 # The web reader asks for byte ranges and needs the total size (Content-Range).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Range", "Authorization", "Content-Type"],
     expose_headers=["Content-Range"],
 )
@@ -980,19 +982,25 @@ class RatingInput(BaseModel):
     stars: int = Field(ge=1, le=5)
 
 
-def rating_work_id(work_or_edition_id: int, request: Request) -> int:
+def visible_work_id(work_or_edition_id: int, request: Request) -> int:
     return int(visible_work(work_or_edition_id, request)["id"])
 
 
-def rating_token(request: Request, required: bool = False) -> str | None:
+def bearer(request: Request) -> str | None:
+    """The bearer token of the request; "" when the header is malformed."""
     value = request.headers.get("Authorization")
     if value is None:
+        return None
+    scheme, _, token = value.partition(" ")
+    return token if scheme.lower() == "bearer" else ""
+
+
+def rating_token(request: Request, required: bool = False) -> str | None:
+    token = bearer(request)
+    if token is None:
         if required:
             raise HTTPException(status_code=401, detail="rating token required")
         return None
-    scheme, separator, token = value.partition(" ")
-    if scheme.lower() != "bearer" or not separator or not token:
-        raise HTTPException(status_code=401, detail="invalid rating token")
     try:
         ratings.reader_hash(token)
     except ValueError:
@@ -1006,23 +1014,155 @@ def rating_response(result: dict) -> JSONResponse:
 
 @app.get("/works/{work_id}/rating")
 def get_work_rating(work_id: int, request: Request):
-    work_id = rating_work_id(work_id, request)
+    work_id = visible_work_id(work_id, request)
     token = rating_token(request)
     return rating_response(ratings.get_rating(work_id, token))
 
 
 @app.put("/works/{work_id}/rating")
 def set_work_rating(work_id: int, payload: RatingInput, request: Request):
-    work_id = rating_work_id(work_id, request)
+    work_id = visible_work_id(work_id, request)
     token = rating_token(request, required=True)
     return rating_response(ratings.set_rating(work_id, token, payload.stars))
 
 
 @app.delete("/works/{work_id}/rating")
 def delete_work_rating(work_id: int, request: Request):
-    work_id = rating_work_id(work_id, request)
+    work_id = visible_work_id(work_id, request)
     token = rating_token(request, required=True)
     return rating_response(ratings.delete_rating(work_id, token))
+
+
+# --- Accounts (accounts.py) ------------------------------------------------------
+
+class CodeRequest(BaseModel):
+    email: str = Field(max_length=254)
+    lang: str = Field(default="en", max_length=8)
+
+
+class SessionRequest(BaseModel):
+    challenge: str = Field(max_length=64)
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class NameInput(BaseModel):
+    name: str = Field(max_length=200)
+
+
+class BookPosition(BaseModel):
+    edition: int
+    block: int = Field(ge=0, le=10_000_000)
+    fraction: float = Field(ge=0, le=1)
+    at: int = Field(ge=0, le=10**14)
+
+
+class BooksInput(BaseModel):
+    books: list[BookPosition] = Field(max_length=accounts.MAX_BOOKS)
+
+
+class CommentInput(BaseModel):
+    text: str = Field(max_length=accounts.COMMENT_LENGTH * 2)  # accounts.py applies the limit once cleaned
+
+
+@app.exception_handler(accounts.Refused)
+def refused(_: Request, error: accounts.Refused):
+    return private({"detail": error.reason}, error.status)
+
+
+def private(result: dict, status: int = 200) -> JSONResponse:
+    return JSONResponse(result, status_code=status, headers=NO_STORE)
+
+
+def signed_in(request: Request) -> dict:
+    account = accounts.account_for(bearer(request))
+    if account is None:
+        raise HTTPException(status_code=401, detail="session", headers=NO_STORE)
+    return account
+
+
+@app.post("/account/code")
+def request_login_code(payload: CodeRequest):
+    return private({"challenge": accounts.request_code(payload.email, payload.lang)})
+
+
+@app.post("/account/session")
+def open_account_session(payload: SessionRequest):
+    return private({"token": accounts.open_session(payload.challenge, payload.code)})
+
+
+@app.delete("/account/session")
+def close_account_session(request: Request):
+    signed_in(request)
+    accounts.close_session(bearer(request))
+    return private({"ok": True})
+
+
+@app.get("/account")
+def get_account(request: Request):
+    account = signed_in(request)
+    return private({"email": account["email"], "name": account["name"]})
+
+
+@app.put("/account")
+def set_account_name(payload: NameInput, request: Request):
+    account = signed_in(request)
+    return private({"email": account["email"], "name": accounts.set_name(account["id"], payload.name)})
+
+
+@app.delete("/account")
+def delete_account(request: Request):
+    accounts.delete_account(signed_in(request)["id"])
+    return private({"ok": True})
+
+
+@app.get("/account/export")
+def export_account(request: Request):
+    return private(accounts.export(signed_in(request)["id"]))
+
+
+@app.put("/account/books")
+def sync_account_books(payload: BooksInput, request: Request):
+    """Merge the reading positions of a device and return those of every device.
+    An edition not free in the visitor's country, or withdrawn, is kept but not listed."""
+    account = signed_in(request)
+    cat, country = catalog(), request_country(request)
+    known = [book.model_dump() for book in payload.books if book.edition in cat.editions]
+    listed = []
+    for book in accounts.sync_books(account["id"], known):
+        edition = cat.editions.get(book["edition"])
+        if edition is None or not edition_free_in_country(edition, country):
+            continue
+        listed.append({**book, "work": edition["work_id"], "title": edition["title"],
+                       "author": cat.records[edition["work_id"]]["author"], "language": edition["language"]})
+    return private({"books": listed})
+
+
+@app.get("/works/{work_id}/comments")
+def get_comments(work_id: int, request: Request, before: int | None = Query(None, ge=1, le=2**62)):
+    # An expired session still reads the comments, as any visitor does.
+    account = accounts.account_for(bearer(request))
+    return private(accounts.comments(visible_work_id(work_id, request), account and account["id"], before))
+
+
+@app.post("/works/{work_id}/comments")
+def add_comment(work_id: int, payload: CommentInput, request: Request):
+    """Publish a comment and return the first page, which starts with it."""
+    account = signed_in(request)
+    work_id = visible_work_id(work_id, request)
+    accounts.add_comment(work_id, account["id"], payload.text)
+    return private(accounts.comments(work_id, account["id"]))
+
+
+@app.delete("/comments/{comment_id}")
+def delete_comment(comment_id: int, request: Request):
+    accounts.delete_comment(comment_id, signed_in(request)["id"])
+    return private({"ok": True})
+
+
+@app.post("/comments/{comment_id}/report")
+def report_comment(comment_id: int):
+    accounts.report_comment(comment_id)
+    return private({"ok": True})
 
 
 @app.get("/works/{work_id}")
