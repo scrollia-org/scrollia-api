@@ -805,6 +805,14 @@ def resolve_work(work_or_edition_id: int) -> dict:
     return record
 
 
+def visible_work(work_or_edition_id: int, request: Request) -> dict:
+    """The work with the editions free in the visitor's country; 404 when none is."""
+    record = record_for_country(resolve_work(work_or_edition_id), request_country(request))
+    if record is None:
+        raise HTTPException(status_code=404, detail="work not found")
+    return record
+
+
 def base_lang(code: str | None) -> str:
     return (code or "").split("-", 1)[0].lower()
 
@@ -965,10 +973,7 @@ class RatingInput(BaseModel):
 
 
 def rating_work_id(work_or_edition_id: int, request: Request) -> int:
-    record = record_for_country(resolve_work(work_or_edition_id), request_country(request))
-    if record is None:
-        raise HTTPException(status_code=404, detail="work not found")
-    return int(record["id"])
+    return int(visible_work(work_or_edition_id, request)["id"])
 
 
 def rating_token(request: Request, required: bool = False) -> str | None:
@@ -1020,10 +1025,7 @@ def get_work(work_id: int, request: Request):
     opens/downloads in the last POPULAR_DAYS (0 when none). Editions not free
     in the visitor's country are omitted.
     """
-    record = record_for_country(resolve_work(work_id), request_country(request))
-    if record is None:
-        raise HTTPException(status_code=404, detail="work not found")
-    return annotate_reads([record])[0]
+    return annotate_reads([visible_work(work_id, request)])[0]
 
 
 @app.get("/share/book", response_class=HTMLResponse)
@@ -1032,10 +1034,7 @@ def share_book(request: Request,
                lang: str | None = Query(None, description="Preferred edition language")):
     """HTML card for crawlers (Open Graph, Twitter, JSON-LD Book). Humans still
     get book.html + JS; nginx routes preview bots here."""
-    record = record_for_country(resolve_work(id), request_country(request))
-    if record is None:
-        raise HTTPException(status_code=404, detail="work not found")
-    return HTMLResponse(share_page(record, lang), headers=PRIVATE_CACHE)
+    return HTMLResponse(share_page(visible_work(id, request), lang), headers=PRIVATE_CACHE)
 
 
 @app.get("/works/{work_id}/cover.jpg")
