@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
@@ -81,7 +81,7 @@ def reads_since(days: int = POPULAR_DAYS) -> dict[int, int]:
     init()
     if days < 1:
         return {}
-    start = (date.today() - timedelta(days=days - 1)).isoformat()
+    start = (datetime.now(timezone.utc).date() - timedelta(days=days - 1)).isoformat()
     with _lock:
         conn = _connect()
         try:
