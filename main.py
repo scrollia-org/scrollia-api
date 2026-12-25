@@ -187,27 +187,25 @@ def work_cover_path(work_cover: str | None, edition_covers: list[str | None],
     return fallback if _served_file(fallback) else None
 
 
+def versioned(url: str, path: Path | None) -> str:
+    """The URL with a ?v= that changes when the file does: covers are cached for a
+    day by browsers and forever by the web's service worker."""
+    if path is None:
+        return url
+    stat = path.stat()
+    return f"{url}?v={hashlib.sha1(f'{stat.st_size}:{stat.st_mtime_ns}'.encode()).hexdigest()[:10]}"
+
+
 def cover_url(work_id: int, relative: str | None) -> str:
-    """Public /works/{id}/cover.jpg URL; ?v= changes when the resolved file does."""
-    url = f"{PUBLIC_BASE}/works/{work_id}/cover.jpg"
-    path = _served_file(relative)
-    if path is not None:
-        stat = path.stat()
-        url += f"?v={hashlib.sha1(f'{stat.st_size}:{stat.st_mtime_ns}'.encode()).hexdigest()[:10]}"
-    return url
+    """Public /works/{id}/cover.jpg URL."""
+    return versioned(f"{PUBLIC_BASE}/works/{work_id}/cover.jpg", _served_file(relative))
 
 
 def formats(edition: sqlite3.Row) -> dict:
-    # Covers are cached for a day by browsers and forever by the web's service
-    # worker, so their URL changes whenever the file does.
-    cover = f"{PUBLIC_BASE}/covers/{edition['id']}.jpg"
     path = _served_file(edition["cover_path"]) or _served_file(f"covers/work/{edition['work_id']}.jpg")
-    if path is not None:
-        stat = path.stat()
-        cover += f"?v={hashlib.sha1(f'{stat.st_size}:{stat.st_mtime_ns}'.encode()).hexdigest()[:10]}"
     return {
         "application/epub+zip": f"{PUBLIC_BASE}/download/{edition['id']}.epub",
-        "image/jpeg": cover,
+        "image/jpeg": versioned(f"{PUBLIC_BASE}/covers/{edition['id']}.jpg", path),
     }
 
 
