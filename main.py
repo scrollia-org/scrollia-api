@@ -694,6 +694,11 @@ def _served_file(relative: str | None) -> Path | None:
     return path
 
 
+def edition_cache(edition: dict) -> dict:
+    """Shared caches may keep only the files of editions free in every country."""
+    return CACHE_HEADERS if is_universal(edition) else PRIVATE_CACHE
+
+
 @app.get("/covers/{book_id}.jpg")
 def get_cover(book_id: int, request: Request):
     cat = catalog()
@@ -708,10 +713,7 @@ def get_cover(book_id: int, request: Request):
         path = _served_file(f"covers/work/{edition['work_id']}.jpg")
     if path is None:
         raise HTTPException(status_code=404, detail="cover not found")
-    headers = dict(CACHE_HEADERS)
-    if not is_universal(edition):
-        headers = dict(PRIVATE_CACHE)
-    return FileResponse(path, media_type="image/jpeg", headers=headers)
+    return FileResponse(path, media_type="image/jpeg", headers=edition_cache(edition))
 
 
 @app.get("/download/{book_id}.epub")
@@ -728,14 +730,11 @@ def download_book(book_id: int, request: Request):
     # GET /reads/{id} instead so a single open is one count.
     if request.headers.get("range") is None:
         record_read(book_id)
-    headers = dict(CACHE_HEADERS)
-    if not is_universal(edition):
-        headers = dict(PRIVATE_CACHE)
     return FileResponse(
         path,
         media_type="application/epub+zip",
         filename=f"{book_id}.epub",
-        headers=headers,
+        headers=edition_cache(edition),
     )
 
 
