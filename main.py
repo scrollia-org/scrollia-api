@@ -43,6 +43,7 @@ from donations.watch import load_config as donation_config
 from categories import book_matches_topic, category_counts
 from geo import (
     edition_free_in_country,
+    is_universal,
     prefer_editions_for_country,
     request_country,
 )
@@ -708,8 +709,7 @@ def get_cover(book_id: int, request: Request):
     if path is None:
         raise HTTPException(status_code=404, detail="cover not found")
     headers = dict(CACHE_HEADERS)
-    uni = edition.get("universal_since")
-    if not (uni and uni <= datetime.now(timezone.utc).date().isoformat()):
+    if not is_universal(edition):
         headers = dict(PRIVATE_CACHE)
     return FileResponse(path, media_type="image/jpeg", headers=headers)
 
@@ -729,8 +729,7 @@ def download_book(book_id: int, request: Request):
     if request.headers.get("range") is None:
         record_read(book_id)
     headers = dict(CACHE_HEADERS)
-    uni = edition.get("universal_since")
-    if not (uni and uni <= datetime.now(timezone.utc).date().isoformat()):
+    if not is_universal(edition):
         headers = dict(PRIVATE_CACHE)
     return FileResponse(
         path,
@@ -1075,7 +1074,6 @@ def file_entry(path: Path | None, url: str) -> dict | None:
 def get_manifest():
     """Universal editions only (docs/DATA-MODEL.md §13): size and sha256 so anyone
     can mirror without a country filter. Regional historicals are omitted."""
-    today = datetime.now(timezone.utc).date().isoformat()
     cat = catalog()
     works = []
     for w in cat.works:
@@ -1083,8 +1081,7 @@ def get_manifest():
         cover = _served_file(cat.work_covers.get(record["id"])) or _served_file(f"covers/work/{record['id']}.jpg")
         editions = []
         for e in record["editions"]:
-            uni = e.get("universal_since")
-            if not (uni and uni <= today):
+            if not is_universal(e):
                 continue
             epub = _served_file(cat.editions[e["id"]]["epub_path"])
             entry = {k: e[k] for k in ("id", "language", "full_title", "origin", "process", "human_reviewed",

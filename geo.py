@@ -33,6 +33,12 @@ def request_country(request) -> str:
     return code if code else "XX"
 
 
+def is_universal(edition: dict, today: date | None = None) -> bool:
+    """Whether the edition is free in every country today (UTC)."""
+    since = edition.get("universal_since")
+    return bool(since and since <= (today or datetime.now(timezone.utc).date()).isoformat())
+
+
 def edition_free_in_country(edition: dict, country: str, today: date | None = None) -> bool:
     """Whether a catalog edition row/dict may be served in `country` today (UTC).
 
@@ -40,10 +46,9 @@ def edition_free_in_country(edition: dict, country: str, today: date | None = No
     present; falls back to `universal_since` for unknown countries, unlisted
     countries, or editions without a map (legacy Gutenberg rows).
     """
-    today_s = (today or datetime.now(timezone.utc).date()).isoformat()
-    uni = edition.get("universal_since")
+    today = today or datetime.now(timezone.utc).date()
     if is_unknown_country(country):
-        return bool(uni and uni <= today_s)
+        return is_universal(edition, today)
 
     available = edition.get("available_since")
     if available is None and edition.get("available_since_json"):
@@ -54,8 +59,8 @@ def edition_free_in_country(edition: dict, country: str, today: date | None = No
     since = available.get(normalize_country(country))
     if since is None:
         # No date for this country: only serve if already universal (conservative).
-        return bool(uni and uni <= today_s)
-    return since <= today_s
+        return is_universal(edition, today)
+    return since <= today.isoformat()
 
 
 def prefer_editions_for_country(editions: list[dict], country: str) -> list[dict]:
