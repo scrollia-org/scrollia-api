@@ -63,6 +63,15 @@ def edition_free_in_country(edition: dict, country: str, today: date | None = No
     return since <= today.isoformat()
 
 
+def cover_class(path: str | None) -> int:
+    """Lower is better: Scrollia art, Standard Ebooks, other or unknown, generated plate."""
+    norm = (path or "").replace("\\", "/")
+    for rank, folder in ((0, "covers/scrollia/"), (1, "covers/se/"), (3, "covers/work/")):
+        if norm.startswith(folder):
+            return rank
+    return 2
+
+
 def prefer_editions_for_country(editions: list[dict], country: str) -> list[dict]:
     """Keep editions free in `country`, at most one per language (historical first)."""
     free = [e for e in editions if edition_free_in_country(e, country)]
@@ -87,16 +96,7 @@ def prefer_editions_for_country(editions: list[dict], country: str) -> list[dict
             prefer = 2
         # Same origin/language: Standard Ebooks (or Scrollia JPEG) before thin
         # Gutenberg stubs so the ficha shows the SE cover (Scarlet Letter 25344).
-        cover = (e.get("cover_path") or "").replace("\\", "/")
-        if cover.startswith("covers/scrollia/"):
-            cover_prefer = 0
-        elif cover.startswith("covers/se/"):
-            cover_prefer = 1
-        elif cover.startswith("covers/work/"):
-            cover_prefer = 3
-        else:
-            cover_prefer = 2
-        return (prefer, cover_prefer, e.get("id") or 0)
+        return (prefer, cover_class(e.get("cover_path")), e.get("id") or 0)
 
     chosen = []
     for lang in sorted(by_lang, key=lambda x: (x is None, x or "")):

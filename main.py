@@ -42,6 +42,7 @@ from donations import store as donation_store
 from donations.watch import load_config as donation_config
 from categories import book_matches_topic, category_counts
 from geo import (
+    cover_class,
     edition_free_in_country,
     is_universal,
     prefer_editions_for_country,
@@ -148,27 +149,10 @@ def catalog() -> Catalog:
         return _snapshot[1]
 
 
-def is_typographic_cover(path: str | None) -> bool:
-    """Brand plate from enrich (`covers/work/{id}.jpg`), not publisher/Scrollia art."""
-    return bool(path) and path.replace("\\", "/").startswith("covers/work/")
-
-
-def cover_rank(path: str | None) -> tuple:
-    """Lower is better: Scrollia art, then Standard Ebooks, then other JPEG, then brand plate."""
-    if not path:
-        return (9, 0)
-    norm = path.replace("\\", "/")
-    size = 0
-    served = _served_file(norm)
-    if served is not None:
-        size = -served.stat().st_size
-    if norm.startswith("covers/scrollia/"):
-        return (0, size)
-    if norm.startswith("covers/se/"):
-        return (1, size)
-    if is_typographic_cover(norm):
-        return (3, size)
-    return (2, size)
+def cover_rank(path: str) -> tuple:
+    """Lower is better: the kind of cover first, then the larger file."""
+    served = _served_file(path)
+    return (cover_class(path), -served.stat().st_size if served else 0)
 
 
 def work_cover_path(work_cover: str | None, edition_covers: list[str | None],
