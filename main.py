@@ -67,7 +67,6 @@ ONLY_WORKS = {int(i) for i in os.environ.get("SCROLLIA_ONLY_WORKS", "").split(",
 
 CACHE_HEADERS = {"Cache-Control": "public, max-age=86400"}
 PRIVATE_CACHE = {"Cache-Control": "private, max-age=3600", "Vary": "CF-IPCountry"}
-SHARE_CACHE_HEADERS = {"Cache-Control": "private, max-age=3600", "Vary": "CF-IPCountry"}
 NO_STORE = {"Cache-Control": "no-store", "Vary": "CF-IPCountry"}
 
 init_stats()
@@ -1036,7 +1035,7 @@ def share_book(request: Request,
     record = record_for_country(resolve_work(id), request_country(request))
     if record is None:
         raise HTTPException(status_code=404, detail="work not found")
-    return HTMLResponse(share_page(record, lang), headers=SHARE_CACHE_HEADERS)
+    return HTMLResponse(share_page(record, lang), headers=PRIVATE_CACHE)
 
 
 @app.get("/works/{work_id}/cover.jpg")
