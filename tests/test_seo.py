@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from main import share_page
+from main import clip_text, share_description, share_page
 
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "scrollia-web"
@@ -22,6 +22,32 @@ class ShareMetadataTest(unittest.TestCase):
         self.assertIn('<link rel="canonical" href="https://scrollia.org/book.html?id=46">', page)
         self.assertIn('<meta property="og:url" content="https://scrollia.org/book.html?id=46">', page)
         self.assertNotIn("book.html?id=46&lang=es", page)
+
+
+    def test_other_titles_are_named(self):
+        record = {"id": 57303, "title": "La Divina Comedia", "author": "Dante Alighieri", "wikidata": "Q40185",
+                  "titles": {"es": "La Divina Comedia", "it": "La Divina Commedia"}, "descriptions": [],
+                  "editions": [{"language": "es", "title": "La Divina Comedia"},
+                               {"language": "it", "title": "La Divina Commedia"}]}
+        page = share_page(record, None)
+        self.assertIn('"alternateName": ["La Divina Commedia"]', page)
+        self.assertIn('"sameAs": "https://www.wikidata.org/wiki/Q40185"', page)
+        self.assertIn('<li lang="it">La Divina Commedia (it)</li>', page)
+
+
+class DescriptionTest(unittest.TestCase):
+    def test_it_opens_with_what_the_page_offers(self):
+        text = share_description("Pinocchio", "Carlo Collodi", "Un falegname trova un pezzo di legno.", "it")
+        self.assertEqual(text, "Leggi gratis Pinocchio, di Carlo Collodi, online o scarica l’EPUB. "
+                               "Un falegname trova un pezzo di legno.")
+
+    def test_without_author_or_synopsis(self):
+        self.assertEqual(share_description("Beowulf", "", "", "en"), "Beowulf, free on Scrollia.")
+
+    def test_clip_between_words(self):
+        self.assertEqual(clip_text("one two three four", 12), "one two…")
+        self.assertEqual(clip_text("one two", 12), "one two")
+        self.assertEqual(len(clip_text("爱" * 300)), 200)
 
 
 class StaticMetadataTest(unittest.TestCase):

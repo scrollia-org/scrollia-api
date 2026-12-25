@@ -835,10 +835,31 @@ def share_synopsis(record: dict, lang: str | None) -> dict | None:
 
 
 def clip_text(text: str, limit: int = 200) -> str:
+    """At most `limit` characters, cut between words (Chinese has no spaces to cut at)."""
     text = " ".join(text.split())
     if len(text) <= limit:
         return text
-    return text[: limit - 1].rstrip() + "…"
+    cut = text[: limit - 1]
+    if not text[limit - 1].isspace() and " " in cut[limit // 2:]:
+        cut = cut[: cut.rindex(" ")]
+    return cut.rstrip(" ,;:") + "…"
+
+
+# What a reader finds on the page, first in the description search engines show.
+SHARE_LEAD = {
+    "en": "Read {title} by {author} free online or download the EPUB.",
+    "es": "Lee gratis {title}, de {author}, en línea o descarga el EPUB.",
+    "fr": "Lisez gratuitement {title}, de {author}, en ligne ou téléchargez l’EPUB.",
+    "de": "{title} von {author} kostenlos online lesen oder als EPUB herunterladen.",
+    "it": "Leggi gratis {title}, di {author}, online o scarica l’EPUB.",
+    "pt": "Leia grátis {title}, de {author}, online ou baixe o EPUB.",
+    "zh": "免费在线阅读{author}的《{title}》，或下载 EPUB。",
+}
+
+
+def share_description(title: str, author: str, synopsis: str, lang: str) -> str:
+    lead = SHARE_LEAD.get(lang, SHARE_LEAD["en"]).format(title=title, author=author) if author else ""
+    return clip_text(f"{lead} {synopsis}".strip()) or f"{title}, free on Scrollia."
 
 
 CC0_URL = "https://creativecommons.org/publicdomain/zero/1.0/"
@@ -880,9 +901,9 @@ def share_page(record: dict, lang: str | None) -> str:
     author = record.get("author") or ""
     synopsis = share_synopsis(record, page_lang)
     synopsis_text = (synopsis or {}).get("text") or ""
-    description = clip_text(synopsis_text) if synopsis_text else (
-        f"{title} by {author}, free on Scrollia." if author else f"{title}, free on Scrollia."
-    )
+    description = share_description(title, author, synopsis_text, page_lang)
+    other_titles = sorted({*(record.get("titles") or {}).values(),
+                           *(e["title"] for e in record["editions"] if e.get("title"))} - {title})
     page_title = f"{title} — {author} · Scrollia" if author else f"{title} · Scrollia"
     canonical = f"{SITE_BASE}/book.html?id={record['id']}"
     cover = record.get("cover") or f"{PUBLIC_BASE}/works/{record['id']}/cover.jpg"
@@ -901,6 +922,10 @@ def share_page(record: dict, lang: str | None) -> str:
         "license": license_url,
         "copyrightNotice": rights_text,
     }
+    if other_titles:
+        book_ld["alternateName"] = other_titles
+    if record.get("wikidata"):
+        book_ld["sameAs"] = f"https://www.wikidata.org/wiki/{record['wikidata']}"
     if author:
         book_ld["author"] = {"@type": "Person", "name": author}
     if record.get("year") is not None:
@@ -911,7 +936,9 @@ def share_page(record: dict, lang: str | None) -> str:
     esc = html.escape
     author_html = f'<p class="author">{esc(author)}</p>' if author else ""
     synopsis_html = f"<p>{esc(synopsis_text)}</p>" if synopsis_text else ""
-    langs_html = ", ".join(esc(code) for code in languages)
+    editions_html = "".join(
+        f'<li lang="{esc(e["language"])}">{esc(e.get("title") or title)} ({esc(e["language"])})</li>'
+        for e in record["editions"] if e.get("language"))
     process_meta = (
         f'  <meta name="scrollia:translation_process" content="{esc(process)}">\n'
         if process else ""
@@ -940,7 +967,7 @@ def share_page(record: dict, lang: str | None) -> str:
     <h1>{esc(title)}</h1>
     {author_html}
     {synopsis_html}
-    <p>Languages: {langs_html}</p>
+    <ul>{editions_html}</ul>
     <p class="rights">{esc(rights_text)}</p>
     <p><a href="{esc(canonical)}">Read on Scrollia</a> · <a href="{esc(SITE_BASE)}/llms.txt">About Scrollia for AI</a></p>
   </article>
