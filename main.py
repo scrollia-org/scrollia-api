@@ -459,7 +459,8 @@ def record_for_country(record: dict, country: str) -> dict | None:
     if not chosen:
         return None
     out = dict(record)
-    out["editions"] = chosen
+    # cover_path only ranks editions above; it is a server path, not public data.
+    out["editions"] = [{k: v for k, v in e.items() if k != "cover_path"} for e in chosen]
     return out
 
 

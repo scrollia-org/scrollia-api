@@ -41,6 +41,12 @@ class OwnCatalogTest(unittest.TestCase):
         self.assertEqual(catalog.work_covers[1], "covers/1.jpg")
         self.assertEqual(main._served_file(catalog.editions[10]["epub_path"]), self.data / "books/1.epub")
 
+    def test_work_records_do_not_publish_server_paths(self):
+        record = main.load_catalog(self.data / "scrollia.db").records[1]
+        [edition] = main.record_for_country(record, "ES")["editions"]
+        self.assertNotIn("cover_path", edition)
+        self.assertIn("/covers/10.jpg", edition["formats"]["image/jpeg"])
+
     def test_files_outside_the_catalog_folder_are_never_served(self):
         self.assertIsNone(main._served_file("../../etc/passwd"))
         self.assertIsNone(main._served_file("/etc/passwd"))
