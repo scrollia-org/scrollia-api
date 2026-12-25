@@ -1,7 +1,10 @@
 """A catalog made only from schema.sql is enough to run the API."""
+import os
 import sqlite3
 import tempfile
+import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -57,6 +60,17 @@ class CountryTest(unittest.TestCase):
         only_us = {"universal_since": "2999-01-01", "available_since_json": '{"US": "1985-01-01"}'}
         free = {c: edition_free_in_country(only_us, c) for c in ("US", "us", "ES", "XX", "T1", "")}
         self.assertEqual(free, {"US": True, "us": True, "ES": False, "XX": False, "T1": False, "": False})
+
+    def test_rights_start_on_the_utc_day_in_any_server_time_zone(self):
+        self.addCleanup(time.tzset)
+        # One of these zones is always on a different calendar day than UTC.
+        for zone in ("Etc/GMT-14", "Etc/GMT+12"):
+            with self.subTest(zone=zone), mock.patch.dict(os.environ, TZ=zone):
+                time.tzset()
+                today = datetime.now(timezone.utc).date()
+                free = [edition_free_in_country({"universal_since": day.isoformat()}, "ES")
+                        for day in (today, today + timedelta(days=1))]
+                self.assertEqual(free, [True, False])
 
 
 if __name__ == "__main__":

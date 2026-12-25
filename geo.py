@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 
 # Local override for tests (ISO 3166-1 alpha-2, or XX for universals-only).
 ENV_COUNTRY = "SCROLLIA_COUNTRY"
@@ -34,13 +34,13 @@ def request_country(request) -> str:
 
 
 def edition_free_in_country(edition: dict, country: str, today: date | None = None) -> bool:
-    """Whether a catalog edition row/dict may be served in `country` today.
+    """Whether a catalog edition row/dict may be served in `country` today (UTC).
 
     Uses `available_since` / `available_since_json` from the catalog when
     present; falls back to `universal_since` for unknown countries, unlisted
     countries, or editions without a map (legacy Gutenberg rows).
     """
-    today_s = (today or date.today()).isoformat()
+    today_s = (today or datetime.now(timezone.utc).date()).isoformat()
     uni = edition.get("universal_since")
     if is_unknown_country(country):
         return bool(uni and uni <= today_s)
