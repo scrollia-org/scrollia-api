@@ -187,6 +187,11 @@ def work_cover_path(work_cover: str | None, edition_covers: list[str | None],
     return fallback if _served_file(fallback) else None
 
 
+def cover_file(relative: str | None, work_id: int) -> Path | None:
+    """That cover, or the work's generated one when it is missing."""
+    return _served_file(relative) or _served_file(f"covers/work/{work_id}.jpg")
+
+
 def versioned(url: str, path: Path | None) -> str:
     """The URL with a ?v= that changes when the file does: covers are cached for a
     day by browsers and forever by the web's service worker."""
@@ -202,7 +207,7 @@ def cover_url(work_id: int, relative: str | None) -> str:
 
 
 def formats(edition: sqlite3.Row) -> dict:
-    path = _served_file(edition["cover_path"]) or _served_file(f"covers/work/{edition['work_id']}.jpg")
+    path = cover_file(edition["cover_path"], edition["work_id"])
     return {
         "application/epub+zip": f"{PUBLIC_BASE}/download/{edition['id']}.epub",
         "image/jpeg": versioned(f"{PUBLIC_BASE}/covers/{edition['id']}.jpg", path),
@@ -704,10 +709,7 @@ def get_cover(book_id: int, request: Request):
         raise HTTPException(status_code=404, detail="cover not found")
     if not edition_free_in_country(edition, request_country(request)):
         raise HTTPException(status_code=404, detail="cover not found")
-    path = _served_file(edition["cover_path"])
-    if path is None:
-        # No publisher cover: fall back to the generated work cover.
-        path = _served_file(f"covers/work/{edition['work_id']}.jpg")
+    path = cover_file(edition["cover_path"], edition["work_id"])
     if path is None:
         raise HTTPException(status_code=404, detail="cover not found")
     return FileResponse(path, media_type="image/jpeg", headers=edition_cache(edition))
@@ -1042,7 +1044,7 @@ def get_work_cover(work_id: int):
     cat = catalog()
     if work_id not in cat.records:
         raise HTTPException(status_code=404, detail="work not found")
-    path = _served_file(cat.work_covers.get(work_id)) or _served_file(f"covers/work/{work_id}.jpg")
+    path = cover_file(cat.work_covers.get(work_id), work_id)
     if path is None:
         raise HTTPException(status_code=404, detail="cover not found")
     return FileResponse(path, media_type="image/jpeg", headers=CACHE_HEADERS)
@@ -1074,7 +1076,7 @@ def get_manifest():
     works = []
     for w in cat.works:
         record = cat.records[cat.editions[w["id"]]["work_id"]]
-        cover = _served_file(cat.work_covers.get(record["id"])) or _served_file(f"covers/work/{record['id']}.jpg")
+        cover = cover_file(cat.work_covers.get(record["id"]), record["id"])
         editions = []
         for e in record["editions"]:
             if not is_universal(e):
