@@ -14,6 +14,8 @@ Environment=SCROLLIA_STATS_DB=/var/lib/scrollia/stats.db
 Environment=SCROLLIA_COMMUNITY_DB=/var/lib/scrollia/community.db
 Environment=SCROLLIA_DONATIONS_DB=/var/lib/scrollia/donations.db
 Environment=PYTHONDONTWRITEBYTECODE=1
+# SCROLLIA_SMTP_*: the mail server for sign-in codes. Without the file, accounts are off.
+EnvironmentFile=-/etc/scrollia/smtp.env
 # Bound on 8001; nginx on 127.0.0.1:8000 applies rate limits for the tunnel.
 ExecStart=/usr/bin/python3 -m uvicorn main:app --host 127.0.0.1 --port 8001
 Restart=always
