@@ -38,6 +38,9 @@ COMMENTS_PER_HOUR = 10      # per account
 NAME_LENGTH = (2, 40)
 COMMENT_LENGTH = 1000
 PAGE_SIZE = 20
+TOP_SCORE = 5               # votes for minus against that put a comment first
+TOP_COMMENTS = 3
+HIDE_SCORE = -5             # and those that hide it
 MAX_BOOKS = 1000            # per account
 
 EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]+(\.[^@\s.]+)+")
@@ -80,6 +83,13 @@ CREATE TABLE IF NOT EXISTS comments (
     hidden INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS comments_by_work ON comments(work_id, id);
+CREATE TABLE IF NOT EXISTS comment_votes (
+    comment_id INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    value INTEGER NOT NULL CHECK (value IN (-1, 1)),
+    PRIMARY KEY (comment_id, account_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS votes_by_account ON comment_votes(account_id);
 CREATE INDEX IF NOT EXISTS comments_by_account ON comments(account_id, created_at);
 """
 
@@ -306,7 +316,9 @@ def export(account_id: int) -> dict:
         account = conn.execute("SELECT email, name, created_at FROM accounts WHERE id = ?", (account_id,)).fetchone()
         comments = conn.execute("SELECT id, work_id, text, created_at, hidden FROM comments WHERE account_id = ? "
                                 "ORDER BY id", (account_id,)).fetchall()
-        return {**dict(account), "books": _books(conn, account_id), "comments": [dict(c) for c in comments]}
+        return {**dict(account), "books": _books(conn, account_id), "comments": [dict(c) for c in comments],
+                "votes": [dict(v) for v in conn.execute(
+                    "SELECT comment_id, value FROM comment_votes WHERE account_id = ?", (account_id,))]}
 
 
 # --- Books ---------------------------------------------------------------------
@@ -336,19 +348,35 @@ def sync_books(account_id: int, books: list[dict]) -> list[dict]:
 
 # --- Comments ------------------------------------------------------------------
 
+_COMMENT = """
+SELECT * FROM (
+    SELECT c.id, a.name, c.text, c.created_at, c.account_id = :reader AS mine,
+           (SELECT COALESCE(SUM(value), 0) FROM comment_votes WHERE comment_id = c.id) AS score,
+           (SELECT value FROM comment_votes WHERE comment_id = c.id AND account_id = :reader) AS my_vote
+    FROM comments c JOIN accounts a ON a.id = c.account_id WHERE c.work_id = :work AND c.hidden = 0)
+"""
+
+
 def comments(work_id: int, account_id: int | None = None, before: int | None = None) -> dict:
-    """A page of comments, newest first. `next` continues it through `before`."""
+    """The best-voted comments (`top`, first page only) and a page of the others,
+    newest first. `next` continues it through `before`."""
+    values = {"work": work_id, "reader": account_id, "before": before or 2**62,
+              "score": TOP_SCORE, "top": TOP_COMMENTS, "size": PAGE_SIZE + 1}
     with _db("DEFERRED") as conn:
-        rows = conn.execute(
-            "SELECT c.id, a.name, c.text, c.created_at, c.account_id FROM comments c "
-            "JOIN accounts a ON a.id = c.account_id WHERE c.work_id = ? AND c.hidden = 0 AND c.id < ? "
-            "ORDER BY c.id DESC LIMIT ?", (work_id, before or 2**62, PAGE_SIZE + 1)).fetchall()
+        top = conn.execute(f"{_COMMENT} WHERE score >= :score ORDER BY score DESC, id DESC LIMIT :top", values).fetchall()
+        apart = ",".join(str(r["id"]) for r in top)
+        rows = conn.execute(f"{_COMMENT} WHERE id < :before AND id NOT IN ({apart}) ORDER BY id DESC LIMIT :size",
+                            values).fetchall()
         count = conn.execute("SELECT COUNT(*) FROM comments WHERE work_id = ? AND hidden = 0", (work_id,)).fetchone()[0]
     page = rows[:PAGE_SIZE]
+
+    def public(row: sqlite3.Row) -> dict:
+        return {**dict(row), "mine": bool(row["mine"]), "my_vote": row["my_vote"] or 0}
+
     return {
         "count": count,
-        "comments": [{"id": r["id"], "name": r["name"], "text": r["text"], "created_at": r["created_at"],
-                      "mine": r["account_id"] == account_id} for r in page],
+        "top": [] if before else [public(r) for r in top],
+        "comments": [public(r) for r in page],
         "next": page[-1]["id"] if len(rows) > PAGE_SIZE else None,
     }
 
@@ -376,6 +404,28 @@ def delete_comment(comment_id: int, account_id: int) -> None:
             raise Refused(404, "comment")
 
 
+def vote_comment(comment_id: int, account_id: int, value: int) -> dict:
+    """Vote for (1) or against (-1) a comment, or withdraw the vote (0). At
+    HIDE_SCORE it stops showing; it is not deleted, so a moderator can restore it."""
+    with _db() as conn:
+        row = conn.execute("SELECT account_id FROM comments WHERE id = ? AND hidden = 0", (comment_id,)).fetchone()
+        if row is None:
+            raise Refused(404, "comment")
+        if row["account_id"] == account_id:
+            raise Refused(403, "own-comment")
+        if value:
+            conn.execute("INSERT INTO comment_votes (comment_id, account_id, value) VALUES (?, ?, ?) "
+                         "ON CONFLICT (comment_id, account_id) DO UPDATE SET value = excluded.value",
+                         (comment_id, account_id, value))
+        else:
+            conn.execute("DELETE FROM comment_votes WHERE comment_id = ? AND account_id = ?", (comment_id, account_id))
+        score = conn.execute("SELECT COALESCE(SUM(value), 0) FROM comment_votes WHERE comment_id = ?",
+                             (comment_id,)).fetchone()[0]
+        if score <= HIDE_SCORE:
+            conn.execute("UPDATE comments SET hidden = 1 WHERE id = ?", (comment_id,))
+        return {"score": score, "my_vote": value, "hidden": score <= HIDE_SCORE}
+
+
 def report_comment(comment_id: int) -> None:
     """Anyone may report, with or without an account. It only counts: a person decides."""
     with _db() as conn:
@@ -387,8 +437,10 @@ def report_comment(comment_id: int) -> None:
 # --- Moderation (command line) ---------------------------------------------------
 
 def set_hidden(comment_id: int, hidden: bool) -> bool:
-    """Restoring a comment settles its reports."""
+    """Restoring a comment settles its reports and the votes against it."""
     with _db() as conn:
+        if not hidden:
+            conn.execute("DELETE FROM comment_votes WHERE comment_id = ? AND value < 0", (comment_id,))
         return bool(conn.execute("UPDATE comments SET hidden = ?, reports = reports * ? WHERE id = ?",
                                  (hidden, hidden, comment_id)).rowcount)
 
@@ -396,7 +448,8 @@ def set_hidden(comment_id: int, hidden: bool) -> bool:
 def reported() -> list[dict]:
     with _db("DEFERRED") as conn:
         return [dict(row) for row in conn.execute(
-            "SELECT c.id, c.work_id, c.hidden, c.text, c.reports, a.name FROM comments c "
+            "SELECT c.id, c.work_id, c.hidden, c.text, c.reports, a.name, (SELECT COALESCE(SUM(value), 0) "
+            "FROM comment_votes WHERE comment_id = c.id) AS score FROM comments c "
             "JOIN accounts a ON a.id = c.account_id WHERE c.reports > 0 OR c.hidden "
             "ORDER BY c.hidden, c.reports DESC, c.id")]
 
@@ -406,7 +459,7 @@ def main(args: list[str]) -> int:
     if args == ["reports"]:
         for c in reported():
             print(f"#{c['id']}{' (hidden)' if c['hidden'] else ''} · work {c['work_id']} · {c['name']} · "
-                  f"{c['reports']} report(s)\n    "
+                  f"{c['reports']} report(s) · score {c['score']}\n    "
                   + c["text"].replace("\n", "\n    "))
         return 0
     if len(args) == 2 and args[0] in ("hide", "restore") and args[1].isdigit():

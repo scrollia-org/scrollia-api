@@ -68,9 +68,10 @@ The API opens the catalog read-only and reloads its in-memory snapshot when the 
 | `GET`, `PUT`, `DELETE /account` | The account; set its public `{name}`; delete it with everything it holds |
 | `GET /account/export` | Everything stored about the account |
 | `PUT /account/books` | Merge a device's reading positions (`{books: []}` just reads) and return them all |
-| `GET /works/{id}/comments` | Public comments, newest first; `before` continues with the next page |
+| `GET /works/{id}/comments` | Public comments: the best voted in `top`, the others newest first; `before` continues with the next page |
 | `POST /works/{id}/comments` | Publish a comment `{text}`; needs a session and a public name |
 | `DELETE /comments/{id}` | Delete one's own comment |
+| `PUT /comments/{id}/vote` | Vote `{value}`: 1 for, -1 against, 0 to withdraw; not on one's own comment |
 | `POST /comments/{id}/report` | Report a comment; no account needed |
 | `GET /works/{id}/cover.jpg` | The work's unique cover |
 | `GET /covers/{id}.jpg` | Cover for a served edition |
@@ -91,7 +92,7 @@ Accounts are optional: nothing but comments and carrying reading progress betwee
 
 - **Sign-in** is a six-digit code sent by e-mail: no passwords. A code lasts 10 minutes, allows 5 attempts and only works with the challenge kept by the browser that asked for it. Codes and session tokens are stored as SHA-256 hashes. Requests are limited per address, per service and, in nginx, per IP. The answer never tells whether an address has an account.
 - **Books**: for each edition the latest reading wins. Positions use the block numbers of the web reader.
-- **Comments** are plain text, public at once, signed with the reader's public name. E-mail addresses are never published. Anyone can report one; whoever runs the server decides:
+- **Comments** are plain text, public at once, signed with the reader's public name. E-mail addresses are never published. Readers with an account vote on them: at +5 (votes for minus against) a comment joins the up to three shown first, and at -5 it is hidden, not deleted. Anyone can report one. Whoever runs the server has the last word; restoring a comment also clears the votes against it:
 
 ```bash
 SCROLLIA_COMMUNITY_DB=/path/to/community.db python3 accounts.py reports   # then: hide ID | restore ID

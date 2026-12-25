@@ -150,7 +150,7 @@ class AccountsTest(unittest.TestCase):
         accounts.delete_account(ana)
         self.assertIsNone(accounts.account_for(token))
         with contextlib.closing(sqlite3.connect(self.path)) as conn:
-            for table in ("accounts", "sessions", "login_codes", "account_books", "comments"):
+            for table in ("accounts", "sessions", "login_codes", "account_books", "comments", "comment_votes"):
                 self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0, table)
 
     def test_export_has_everything_of_one_reader_only(self):
@@ -239,12 +239,55 @@ class AccountsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(accounts.main(["reports"]), 0)
             self.assertEqual(accounts.main(["hide", str(comment)]), 0)
-        self.assertIn("2 report(s)\n    Hola", out.getvalue())
-        self.assertEqual(accounts.comments(1), {"count": 0, "comments": [], "next": None})
+        self.assertIn("2 report(s) · score 0\n    Hola", out.getvalue())
+        self.assertEqual(accounts.comments(1), {"count": 0, "top": [], "comments": [], "next": None})
         self.refused(404, "comment", accounts.report_comment, comment)
         accounts.main(["restore", str(comment)])
         self.assertEqual(accounts.reported(), [])
         self.assertEqual(accounts.comments(1)["count"], 1)
+
+    def voters(self, count: int) -> list[int]:
+        return [self.sign_in(f"voter{n}@example.org")[1] for n in range(count)]
+
+    def test_one_vote_per_reader_that_can_change_or_go(self):
+        _, ana = self.sign_in(name="Ana")
+        accounts.add_comment(1, ana, "Hola")
+        comment = accounts.comments(1)["comments"][0]["id"]
+        [eva] = self.voters(1)
+        for value in (1, 1, -1, 0):
+            self.assertEqual(accounts.vote_comment(comment, eva, value),
+                             {"score": value, "my_vote": value, "hidden": False})
+            shown = accounts.comments(1, eva)["comments"][0]
+            self.assertEqual((shown["score"], shown["my_vote"]), (value, value))
+        self.refused(403, "own-comment", accounts.vote_comment, comment, ana, 1)
+        self.refused(404, "comment", accounts.vote_comment, comment + 1, eva, 1)
+
+    def test_the_best_voted_come_first_and_only_once(self):
+        _, ana = self.sign_in(name="Ana")
+        for text in ("good", "best", "plain"):
+            accounts.add_comment(1, ana, text)
+        ids = {c["text"]: c["id"] for c in accounts.comments(1)["comments"]}
+        voters = self.voters(accounts.TOP_SCORE + 1)
+        for voter in voters:
+            accounts.vote_comment(ids["best"], voter, 1)
+        for voter in voters[1:]:
+            accounts.vote_comment(ids["good"], voter, 1)
+        page = accounts.comments(1)
+        self.assertEqual([c["text"] for c in page["top"]], ["best", "good"])
+        self.assertEqual([c["text"] for c in page["comments"]], ["plain"])
+        self.assertEqual(accounts.comments(1, before=ids["plain"])["comments"], [])
+
+    def test_many_votes_against_hide_a_comment_until_it_is_restored(self):
+        _, ana = self.sign_in(name="Ana")
+        accounts.add_comment(1, ana, "Hola")
+        comment = accounts.comments(1)["comments"][0]["id"]
+        voters = self.voters(-accounts.HIDE_SCORE)
+        results = [accounts.vote_comment(comment, voter, -1)["hidden"] for voter in voters]
+        self.assertEqual(results, [False] * (len(voters) - 1) + [True])
+        self.assertEqual(accounts.comments(1)["count"], 0)
+        self.assertEqual(accounts.reported()[0]["score"], accounts.HIDE_SCORE)
+        accounts.set_hidden(comment, False)
+        self.assertEqual(accounts.comments(1)["comments"][0]["score"], 0)
 
     # --- endpoints ---
 
@@ -255,6 +298,7 @@ class AccountsTest(unittest.TestCase):
                  lambda r: main.set_account_name(main.NameInput(name="Eva"), r),
                  lambda r: main.sync_account_books(main.BooksInput(books=[]), r),
                  lambda r: main.add_comment(1, main.CommentInput(text="x"), r),
+                 lambda r: main.vote_comment(1, main.VoteInput(value=1), r),
                  lambda r: main.delete_comment(1, r))
         for call in calls:
             for bad in (None, "x" * 43):

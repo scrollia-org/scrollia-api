@@ -31,6 +31,7 @@ import unicodedata
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -1064,6 +1065,10 @@ class CommentInput(BaseModel):
     text: str = Field(max_length=accounts.COMMENT_LENGTH * 2)  # accounts.py applies the limit once cleaned
 
 
+class VoteInput(BaseModel):
+    value: Literal[-1, 0, 1]
+
+
 @app.exception_handler(accounts.Refused)
 def refused(_: Request, error: accounts.Refused):
     return private({"detail": error.reason}, error.status)
@@ -1157,6 +1162,11 @@ def add_comment(work_id: int, payload: CommentInput, request: Request):
 def delete_comment(comment_id: int, request: Request):
     accounts.delete_comment(comment_id, signed_in(request)["id"])
     return private({"ok": True})
+
+
+@app.put("/comments/{comment_id}/vote")
+def vote_comment(comment_id: int, payload: VoteInput, request: Request):
+    return private(accounts.vote_comment(comment_id, signed_in(request)["id"], payload.value))
 
 
 @app.post("/comments/{comment_id}/report")
