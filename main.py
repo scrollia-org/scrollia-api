@@ -652,9 +652,6 @@ def filtered_works(languages: str | None, search: str | None, ids: str | None = 
                 (i for i in wanted if i in w["edition_ids"]), None
             )
             if hit is not None or w["id"] in wanted_set:
-                # ids may ask for a regional edition hidden here → 404 via empty
-                if hit is not None and hit not in w["edition_ids"]:
-                    continue
                 matched.append(promote_edition(w, hit or w["id"]))
         works = matched
 
