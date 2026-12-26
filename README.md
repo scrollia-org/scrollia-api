@@ -92,7 +92,7 @@ Accounts are optional: nothing but comments and carrying reading progress betwee
 
 - **Sign-in** is a six-digit code sent by e-mail: no passwords. A code lasts 10 minutes, allows 5 attempts and only works with the challenge kept by the browser that asked for it. Codes and session tokens are stored as SHA-256 hashes. Requests are limited per address, per service and, in nginx, per IP. The answer never tells whether an address has an account.
 - **Books**: for each edition the latest reading wins. Positions use the block numbers of the web reader.
-- **Comments** are plain text, public at once, signed with the reader's public name. E-mail addresses are never published. Readers with an account vote on them: at +5 (votes for minus against) a comment joins the up to three shown first, and at -5 it is hidden, not deleted. Anyone can report one. Whoever runs the server has the last word; restoring a comment also clears the votes against it:
+- **Comments** are plain text, public at once, signed with the reader's public name. E-mail addresses are never published. Readers with an account vote on them: at +5 (votes for minus against) a comment joins the up to three shown first, and at -20 it is hidden, not deleted. Anyone can report one. Whoever runs the server has the last word; restoring a comment also clears the votes against it:
 
 ```bash
 SCROLLIA_COMMUNITY_DB=/path/to/community.db python3 accounts.py reports   # then: hide ID | restore ID

@@ -40,7 +40,7 @@ COMMENT_LENGTH = 1000
 PAGE_SIZE = 20
 TOP_SCORE = 5               # votes for minus against that put a comment first
 TOP_COMMENTS = 3
-HIDE_SCORE = -5             # and those that hide it
+HIDE_SCORE = -20            # and those that hide it
 MAX_BOOKS = 1000            # per account
 
 EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]+(\.[^@\s.]+)+")
