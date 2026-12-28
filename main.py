@@ -1096,6 +1096,12 @@ def set_account_avatar(payload: AvatarInput, request: Request):
     return private(public_account({**account, "avatar": payload.avatar}))
 
 
+@app.post("/account/name")
+def reroll_account_name(request: Request):
+    account = signed_in(request)
+    return private(public_account({**account, "name": accounts.reroll_name(account)}))
+
+
 @app.delete("/account")
 def delete_account(request: Request):
     accounts.delete_account(signed_in(request)["id"])

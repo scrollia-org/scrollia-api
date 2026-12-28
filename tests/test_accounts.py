@@ -119,6 +119,14 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual((account["name"], account["avatar"]), (name, "rocket"))
         self.refused(422, "avatar", accounts.set_avatar, ana, "<svg>")
 
+    def test_the_name_can_be_rolled_again_only_before_anyone_sees_it(self):
+        key, _ = self.reader("Kind Ana")
+        self.refused(403, "name-fixed", main.reroll_account_name, request(key))
+        with mock.patch.object(accounts, "WAIT_HOURS", 24):
+            rolled = json.loads(main.reroll_account_name(request(key)).body)["name"]
+        self.assertNotEqual(rolled, "Kind Ana")
+        self.assertEqual(accounts.account_for(key)["name"], rolled)
+
     def test_deleting_the_account_leaves_nothing(self):
         token, ana = self.reader("Kind Ana")
         accounts.sync_books(ana, [{"edition": 10, "block": 3, "fraction": 0.5, "at": 1000}])
@@ -287,7 +295,7 @@ class AccountsTest(unittest.TestCase):
     def test_private_endpoints_need_a_key(self):
         token, _ = self.reader()
         self.assertEqual(set(json.loads(main.get_account(request(token)).body)), {"name", "avatar", "speaks_from"})
-        calls = (main.get_account, main.delete_account, main.export_account, main.get_account_comments,
+        calls = (main.get_account, main.delete_account, main.export_account, main.reroll_account_name, main.get_account_comments,
                  lambda r: main.set_account_avatar(main.AvatarInput(avatar="cat"), r),
                  lambda r: main.sync_account_books(main.BooksInput(books=[]), r),
                  lambda r: main.add_comment(1, main.CommentInput(text="x"), r),

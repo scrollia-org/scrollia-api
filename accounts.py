@@ -47,7 +47,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key_hash TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL UNIQUE,       -- public, random and for good: nobody can imitate another reader
+    name TEXT NOT NULL UNIQUE,       -- public, random and fixed after the first day: nobody can imitate another reader
     avatar TEXT NOT NULL,            -- one of AVATARS
     created_at TEXT NOT NULL
 );
@@ -187,6 +187,17 @@ def _free_name(conn: sqlite3.Connection) -> str:
         name = names.invent(crowded=attempt >= 10)
         if not conn.execute("SELECT 1 FROM accounts WHERE name = ?", (name,)).fetchone():
             return name
+
+
+def reroll_name(account: dict) -> str:
+    """Another random name, only while the account cannot comment yet: nobody has
+    seen the first one, so changing it cannot mislead anyone."""
+    if not speaks_from(account):
+        raise Refused(403, "name-fixed")
+    with _db() as conn:
+        name = _free_name(conn)
+        conn.execute("UPDATE accounts SET name = ? WHERE id = ?", (name, account["id"]))
+    return name
 
 
 def set_avatar(account_id: int, avatar: str) -> None:

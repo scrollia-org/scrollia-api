@@ -63,6 +63,7 @@ The API opens the catalog read-only and reloads its in-memory snapshot when the 
 | `DELETE /works/{id}/rating` | Remove the caller's rating |
 | `POST /account` | Create an account; returns its `key`, the bearer token of every request below |
 | `GET`, `PUT`, `DELETE /account` | The account (`speaks_from`: when it can start to comment); set its `{avatar}`; delete it with everything it holds |
+| `POST /account/name` | Another random name, only during the first day |
 | `GET /account/export` | Everything stored about the account |
 | `PUT /account/books` | Merge a device's reading positions (`{books: []}` just reads) and return them all |
 | `GET /account/comments` | The reader's own comments, with the title of their works |
@@ -90,7 +91,7 @@ Accounts are optional: nothing but comments and carrying reading progress betwee
 
 - **The key** is the whole identity: no e-mail, no password. The API makes 80 random bits, shows them once as 16 letters and digits, and stores only their SHA-256 hash; a lost key cannot be recovered. There are no sessions: the browser keeps the key and sends it as a bearer token. New accounts are limited per service and, in nginx, per IP.
 - **Books**: for each edition the latest reading wins. Positions use the block numbers of the web reader.
-- **Comments** are plain text, public at once, signed with the reader's public name and avatar. The API gives each account a unique random name (`names.py`: "Silver Doctor") that never changes, so nobody can imitate another reader; the avatar, one of 16, can change. A new account can comment and vote after 24 hours. Readers with an account vote on them: at +5 (votes for minus against) a comment joins the up to three shown first, and at -20 it is hidden, not deleted. Anyone can report one. Whoever runs the server has the last word; restoring a comment also clears the votes against it:
+- **Comments** are plain text, public at once, signed with the reader's public name and avatar. The API gives each account a unique random name (`names.py`: "Silver Doctor") that is fixed once the account can comment, so nobody can imitate another reader; the avatar, one of 16, can change. A new account can comment and vote after 24 hours. Readers with an account vote on them: at +5 (votes for minus against) a comment joins the up to three shown first, and at -20 it is hidden, not deleted. Anyone can report one. Whoever runs the server has the last word; restoring a comment also clears the votes against it:
 
 ```bash
 SCROLLIA_COMMUNITY_DB=/path/to/community.db python3 accounts.py reports   # then: hide ID | restore ID
