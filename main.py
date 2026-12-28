@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 
 import accounts
 import ratings
+import report_alerts
 from donations import store as donation_store
 from donations.watch import load_config as donation_config
 from categories import book_matches_topic, category_counts
@@ -1189,12 +1190,14 @@ def vote_comment(comment_id: int, payload: VoteInput, request: Request):
 @app.post("/comments/{comment_id}/report")
 def report_comment(comment_id: int):
     accounts.report_comment(comment_id)
+    report_alerts.reported()
     return private({"ok": True})
 
 
 @app.post("/comments/{comment_id}/report-reader")
 def report_reader(comment_id: int):
     accounts.report_author(comment_id)
+    report_alerts.reported()
     return private({"ok": True})
 
 

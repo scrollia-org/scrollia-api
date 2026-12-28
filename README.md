@@ -101,6 +101,8 @@ Accounts are optional: nothing but comments and carrying reading progress betwee
 SCROLLIA_COMMUNITY_DB=/path/to/community.db python3 accounts.py reports   # then: hide ID | restore ID | clear NAME | remove NAME
 ```
 
+With an `ntfy-topic` file beside the code, reports also reach the owner's phone (`report_alerts.py`): counts only, at most one message an hour.
+
 To comment at once in a local test, run the API with `SCROLLIA_ACCOUNT_WAIT_HOURS=0`.
 
 ## Catalog
