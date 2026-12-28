@@ -9,6 +9,8 @@ Moderation, on the machine that holds the database:
     python3 accounts.py reports      reported and hidden comments
     python3 accounts.py hide ID      stop showing a comment
     python3 accounts.py restore ID   show it again
+    python3 accounts.py clear NAME   forget the reports of a reader
+    python3 accounts.py remove NAME  delete a reader's account with all its comments
 """
 from __future__ import annotations
 
@@ -49,13 +51,21 @@ CREATE TABLE IF NOT EXISTS accounts (
     key_hash TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL UNIQUE,       -- public, random and fixed after the first day: nobody can imitate another reader
     avatar TEXT NOT NULL,            -- one of AVATARS
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    rules_at TEXT,                   -- when the reader accepted the community rules; NULL: may not comment
+    reports INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS account_blocks (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    blocked_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, blocked_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS blocks_by_blocked ON account_blocks(blocked_id);
 CREATE TABLE IF NOT EXISTS account_books (
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     edition_id INTEGER NOT NULL,
-    block INTEGER NOT NULL,          -- position, as the web reader counts it
-    fraction REAL NOT NULL,
+    block INTEGER NOT NULL,          -- position, as the web reader counts it; 0 from the app, which only knows the fraction
+    fraction REAL NOT NULL,          -- of the text of the book, 0 to 1: the same measure in every client
     read_at INTEGER NOT NULL,        -- milliseconds, set by the reader's device
     PRIMARY KEY (account_id, edition_id)
 ) WITHOUT ROWID;
@@ -113,6 +123,12 @@ def init() -> None:
     conn = ratings._connect()
     try:
         conn.executescript(SCHEMA)
+        # Databases made before the community rules (2026-12-28).
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(accounts)")}
+        for name, kind in (("rules_at", "TEXT"), ("reports", "INTEGER NOT NULL DEFAULT 0")):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE accounts ADD COLUMN {name} {kind}")
+        conn.commit()
     finally:
         conn.close()
 
@@ -207,6 +223,12 @@ def set_avatar(account_id: int, avatar: str) -> None:
         conn.execute("UPDATE accounts SET avatar = ? WHERE id = ?", (avatar, account_id))
 
 
+def accept_rules(account_id: int) -> None:
+    """The reader accepts the community rules, once, before the first comment."""
+    with _db() as conn:
+        conn.execute("UPDATE accounts SET rules_at = COALESCE(rules_at, ?) WHERE id = ?", (_now(), account_id))
+
+
 def delete_account(account_id: int) -> None:
     """Removes the account and, by cascade, its books, comments and votes."""
     with _db() as conn:
@@ -216,10 +238,11 @@ def delete_account(account_id: int) -> None:
 def export(account_id: int) -> dict:
     """Everything stored about the account."""
     with _db() as conn:
-        account = conn.execute("SELECT name, avatar, created_at FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        account = conn.execute("SELECT name, avatar, created_at, rules_at FROM accounts WHERE id = ?", (account_id,)).fetchone()
         comments = conn.execute("SELECT id, work_id, text, created_at, hidden FROM comments WHERE account_id = ? "
                                 "ORDER BY id", (account_id,)).fetchall()
-        return {**dict(account), "books": _books(conn, account_id), "comments": [dict(c) for c in comments],
+        return {**dict(account), "books": _books(conn, account_id),
+                "blocked": [b["name"] for b in _blocked(conn, account_id)], "comments": [dict(c) for c in comments],
                 "votes": [dict(v) for v in conn.execute(
                     "SELECT comment_id, value FROM comment_votes WHERE account_id = ?", (account_id,))]}
 
@@ -249,14 +272,53 @@ def sync_books(account_id: int, books: list[dict]) -> list[dict]:
         return _books(conn, account_id)
 
 
+# --- Blocked readers -------------------------------------------------------------
+
+def _blocked(conn: sqlite3.Connection, account_id: int) -> list[dict]:
+    return [dict(row) for row in conn.execute(
+        "SELECT a.name, a.avatar FROM account_blocks b JOIN accounts a ON a.id = b.blocked_id "
+        "WHERE b.account_id = ? ORDER BY a.name", (account_id,))]
+
+
+def blocked(account_id: int) -> list[dict]:
+    with _db("DEFERRED") as conn:
+        return _blocked(conn, account_id)
+
+
+def block_author(comment_id: int, account_id: int) -> None:
+    """Stop seeing the comments of whoever wrote this one. The other reader is not told."""
+    with _db() as conn:
+        author = _author(conn, comment_id)
+        if author == account_id:
+            raise Refused(403, "own-comment")
+        conn.execute("INSERT OR IGNORE INTO account_blocks (account_id, blocked_id) VALUES (?, ?)", (account_id, author))
+
+
+def unblock(name: str, account_id: int) -> None:
+    with _db() as conn:
+        conn.execute("DELETE FROM account_blocks WHERE account_id = ? "
+                     "AND blocked_id = (SELECT id FROM accounts WHERE name = ?)", (account_id, name))
+
+
 # --- Comments ------------------------------------------------------------------
 
-_COMMENT = """
+def _author(conn: sqlite3.Connection, comment_id: int) -> int:
+    row = conn.execute("SELECT account_id FROM comments WHERE id = ? AND hidden = 0", (comment_id,)).fetchone()
+    if row is None:
+        raise Refused(404, "comment")
+    return row["account_id"]
+
+
+
+# What a reader sees of a work: neither hidden comments nor those of blocked readers.
+_VISIBLE = """c.work_id = :work AND c.hidden = 0
+    AND c.account_id NOT IN (SELECT blocked_id FROM account_blocks WHERE account_id = :reader)"""
+_COMMENT = f"""
 SELECT * FROM (
     SELECT c.id, a.name, a.avatar, c.text, c.created_at, c.account_id = :reader AS mine,
            (SELECT COALESCE(SUM(value), 0) FROM comment_votes WHERE comment_id = c.id) AS score,
            (SELECT value FROM comment_votes WHERE comment_id = c.id AND account_id = :reader) AS my_vote
-    FROM comments c JOIN accounts a ON a.id = c.account_id WHERE c.work_id = :work AND c.hidden = 0)
+    FROM comments c JOIN accounts a ON a.id = c.account_id WHERE {_VISIBLE})
 """
 
 
@@ -270,7 +332,7 @@ def comments(work_id: int, account_id: int | None = None, before: int | None = N
         apart = ",".join(str(r["id"]) for r in top)
         rows = conn.execute(f"{_COMMENT} WHERE id < :before AND id NOT IN ({apart}) ORDER BY id DESC LIMIT :size",
                             values).fetchall()
-        count = conn.execute("SELECT COUNT(*) FROM comments WHERE work_id = ? AND hidden = 0", (work_id,)).fetchone()[0]
+        count = conn.execute(f"SELECT COUNT(*) FROM comments c WHERE {_VISIBLE}", values).fetchone()[0]
     page = rows[:PAGE_SIZE]
 
     def public(row: sqlite3.Row) -> dict:
@@ -299,6 +361,8 @@ def add_comment(work_id: int, account_id: int, text: str) -> None:
         raise Refused(422, "comment")
     with _db() as conn:
         _speaker(conn, account_id)
+        if conn.execute("SELECT rules_at FROM accounts WHERE id = ?", (account_id,)).fetchone()[0] is None:
+            raise Refused(403, "rules")
         recent = conn.execute("SELECT COUNT(*) FROM comments WHERE account_id = ? AND created_at > ?",
                               (account_id, _hours_ago(1))).fetchone()[0]
         if recent >= COMMENTS_PER_HOUR:
@@ -319,10 +383,7 @@ def vote_comment(comment_id: int, account_id: int, value: int) -> dict:
     HIDE_SCORE it stops showing; it is not deleted, so a moderator can restore it."""
     with _db() as conn:
         _speaker(conn, account_id)
-        row = conn.execute("SELECT account_id FROM comments WHERE id = ? AND hidden = 0", (comment_id,)).fetchone()
-        if row is None:
-            raise Refused(404, "comment")
-        if row["account_id"] == account_id:
+        if _author(conn, comment_id) == account_id:
             raise Refused(403, "own-comment")
         if value:
             conn.execute("INSERT INTO comment_votes (comment_id, account_id, value) VALUES (?, ?, ?) "
@@ -345,6 +406,12 @@ def report_comment(comment_id: int) -> None:
             raise Refused(404, "comment")
 
 
+def report_author(comment_id: int) -> None:
+    """Report the reader, not the comment: a name or a pattern across several of them."""
+    with _db() as conn:
+        conn.execute("UPDATE accounts SET reports = reports + 1 WHERE id = ?", (_author(conn, comment_id),))
+
+
 # --- Moderation (command line) ---------------------------------------------------
 
 def set_hidden(comment_id: int, hidden: bool) -> bool:
@@ -365,6 +432,19 @@ def reported() -> list[dict]:
             "ORDER BY c.hidden, c.reports DESC, c.id")]
 
 
+def reported_readers() -> list[dict]:
+    with _db("DEFERRED") as conn:
+        return [dict(row) for row in conn.execute(
+            "SELECT name, reports, (SELECT COUNT(*) FROM comments WHERE account_id = accounts.id) AS comments "
+            "FROM accounts WHERE reports > 0 ORDER BY reports DESC, name")]
+
+
+def settle_reader(name: str, remove: bool) -> bool:
+    with _db() as conn:
+        return bool(conn.execute("DELETE FROM accounts WHERE name = ?" if remove
+                                 else "UPDATE accounts SET reports = 0 WHERE name = ?", (name,)).rowcount)
+
+
 def main(args: list[str]) -> int:
     init()
     if args == ["reports"]:
@@ -372,7 +452,14 @@ def main(args: list[str]) -> int:
             print(f"#{c['id']}{' (hidden)' if c['hidden'] else ''} · work {c['work_id']} · {c['name']} · "
                   f"{c['reports']} report(s) · score {c['score']}\n    "
                   + c["text"].replace("\n", "\n    "))
+        for r in reported_readers():
+            print(f"reader {r['name']} · {r['reports']} report(s) · {r['comments']} comment(s)")
         return 0
+    if len(args) == 2 and args[0] in ("clear", "remove"):
+        if settle_reader(args[1], args[0] == "remove"):
+            return 0
+        print("no such reader", file=sys.stderr)
+        return 1
     if len(args) == 2 and args[0] in ("hide", "restore") and args[1].isdigit():
         if set_hidden(int(args[1]), args[0] == "hide"):
             return 0

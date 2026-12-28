@@ -41,7 +41,9 @@ class AccountsTest(unittest.TestCase):
     def reader(self, name=None) -> tuple[str, int]:
         with mock.patch.object(names, "invent", lambda **_: name) if name else contextlib.nullcontext():
             key = accounts.create_account()
-        return key, accounts.account_for(key)["id"]
+        account = accounts.account_for(key)["id"]
+        accounts.accept_rules(account)
+        return key, account
 
     def refused(self, status, reason, call, *args):
         with self.assertRaises(accounts.Refused) as caught:
@@ -145,7 +147,7 @@ class AccountsTest(unittest.TestCase):
         accounts.add_comment(1, eva, "Suyo")
         accounts.sync_books(ana, [{"edition": 10, "block": 3, "fraction": 0.5, "at": 1000}])
         data = accounts.export(ana)
-        self.assertEqual(set(data), {"name", "avatar", "created_at", "books", "comments", "votes"})
+        self.assertEqual(set(data), {"name", "avatar", "created_at", "rules_at", "books", "blocked", "comments", "votes"})
         self.assertEqual(data["name"], "Kind Ana")
         self.assertEqual([c["text"] for c in data["comments"]], ["Mío"])
         self.assertEqual([b["edition"] for b in data["books"]], [10])
@@ -247,6 +249,63 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual([(c["title"], c["text"], c["score"], c["hidden"]) for c in mine],
                          [("Work 2", "Dos", 0, False), ("Work 1", "Uno", 1, True)])
 
+    def test_nobody_comments_before_accepting_the_rules(self):
+        key = accounts.create_account()
+        ana = accounts.account_for(key)["id"]
+        self.assertFalse(json.loads(main.get_account(request(key)).body)["rules"])
+        self.refused(403, "rules", accounts.add_comment, 1, ana, "Hola")
+        self.assertTrue(json.loads(main.accept_rules(request(key)).body)["rules"])
+        accounts.add_comment(1, ana, "Hola")
+
+    def test_a_blocked_reader_disappears_only_for_who_blocked(self):
+        ana_key, ana = self.reader("Kind Ana")
+        eva_key, eva = self.reader("Kind Eva")
+        _, leo = self.reader("Kind Leo")
+        for reader in (eva, leo):
+            accounts.add_comment(1, reader, f"De {reader}")
+        accounts.add_comment(2, eva, "En otra obra")
+        comment = accounts.comments_by(eva)[-1]["id"]
+        with self.assertRaises(HTTPException) as caught:
+            main.block_reader(comment, request())
+        self.assertEqual(caught.exception.status_code, 401)
+        main.block_reader(comment, request(ana_key))
+        main.block_reader(comment, request(ana_key))  # twice is the same
+        seen = accounts.comments(1, ana)
+        self.assertEqual(([c["name"] for c in seen["comments"]], seen["count"]), (["Kind Leo"], 1))
+        self.assertEqual(accounts.comments(2, ana)["count"], 0)
+        for other in (None, eva, leo):
+            self.assertEqual(accounts.comments(1, other)["count"], 2)
+        self.assertEqual([b["name"] for b in accounts.blocked(ana)], ["Kind Eva"])
+        self.assertEqual(accounts.export(ana)["blocked"], ["Kind Eva"])
+        self.assertEqual(accounts.blocked(eva), [])
+        self.refused(403, "own-comment", accounts.block_author, comment, eva)
+        main.unblock_reader("Kind Eva", request(ana_key))
+        self.assertEqual(accounts.comments(1, ana)["count"], 2)
+
+    def test_a_reported_reader_can_be_removed_with_everything(self):
+        _, ana = self.reader("Kind Ana")
+        accounts.add_comment(1, ana, "Spam")
+        main.report_reader(accounts.comments_by(ana)[0]["id"])
+        self.refused(404, "comment", accounts.report_author, 999)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            accounts.main(["reports"])
+        self.assertIn("reader Kind Ana · 1 report(s) · 1 comment(s)", out.getvalue())
+        self.assertEqual(accounts.main(["clear", "Kind Ana"]), 0)
+        self.assertEqual(accounts.reported_readers(), [])
+        self.assertEqual(accounts.main(["remove", "Kind Ana"]), 0)
+        self.assertEqual(accounts.comments(1)["count"], 0)
+
+    def test_a_database_from_before_the_rules_is_upgraded(self):
+        key, ana = self.reader("Kind Ana")
+        with contextlib.closing(sqlite3.connect(self.path)) as conn:
+            conn.executescript("ALTER TABLE accounts DROP COLUMN rules_at; ALTER TABLE accounts DROP COLUMN reports;"
+                               "DROP TABLE account_blocks")
+        accounts.init()
+        accounts.init()
+        account = accounts.account_for(key)
+        self.assertEqual((account["name"], account["rules_at"], account["reports"]), ("Kind Ana", None, 0))
+
     def voters(self, count: int) -> list[int]:
         return [self.reader()[1] for n in range(count)]
 
@@ -294,8 +353,8 @@ class AccountsTest(unittest.TestCase):
 
     def test_private_endpoints_need_a_key(self):
         token, _ = self.reader()
-        self.assertEqual(set(json.loads(main.get_account(request(token)).body)), {"name", "avatar", "speaks_from"})
-        calls = (main.get_account, main.delete_account, main.export_account, main.reroll_account_name, main.get_account_comments,
+        self.assertEqual(set(json.loads(main.get_account(request(token)).body)), {"name", "avatar", "speaks_from", "rules"})
+        calls = (main.get_account, main.delete_account, main.export_account, main.accept_rules, main.get_blocked, main.reroll_account_name, main.get_account_comments,
                  lambda r: main.set_account_avatar(main.AvatarInput(avatar="cat"), r),
                  lambda r: main.sync_account_books(main.BooksInput(books=[]), r),
                  lambda r: main.add_comment(1, main.CommentInput(text="x"), r),

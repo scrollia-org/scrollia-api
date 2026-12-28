@@ -1076,7 +1076,8 @@ def signed_in(request: Request) -> dict:
 
 
 def public_account(account: dict) -> dict:
-    return {"name": account["name"], "avatar": account["avatar"], "speaks_from": accounts.speaks_from(account)}
+    return {"name": account["name"], "avatar": account["avatar"], "speaks_from": accounts.speaks_from(account),
+            "rules": account["rules_at"] is not None}
 
 
 @app.post("/account")
@@ -1100,6 +1101,25 @@ def set_account_avatar(payload: AvatarInput, request: Request):
 def reroll_account_name(request: Request):
     account = signed_in(request)
     return private(public_account({**account, "name": accounts.reroll_name(account)}))
+
+
+@app.put("/account/rules")
+def accept_rules(request: Request):
+    """The reader accepts the community rules (scrollia.org/rules/); needed to comment."""
+    account = signed_in(request)
+    accounts.accept_rules(account["id"])
+    return private(public_account({**account, "rules_at": True}))
+
+
+@app.get("/account/blocked")
+def get_blocked(request: Request):
+    return private({"blocked": accounts.blocked(signed_in(request)["id"])})
+
+
+@app.delete("/account/blocked/{name}")
+def unblock_reader(name: str, request: Request):
+    accounts.unblock(name, signed_in(request)["id"])
+    return get_blocked(request)
 
 
 @app.delete("/account")
@@ -1169,6 +1189,19 @@ def vote_comment(comment_id: int, payload: VoteInput, request: Request):
 @app.post("/comments/{comment_id}/report")
 def report_comment(comment_id: int):
     accounts.report_comment(comment_id)
+    return private({"ok": True})
+
+
+@app.post("/comments/{comment_id}/report-reader")
+def report_reader(comment_id: int):
+    accounts.report_author(comment_id)
+    return private({"ok": True})
+
+
+@app.post("/comments/{comment_id}/block")
+def block_reader(comment_id: int, request: Request):
+    """The reader stops seeing every comment of whoever wrote this one."""
+    accounts.block_author(comment_id, signed_in(request)["id"])
     return private({"ok": True})
 
 

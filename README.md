@@ -64,14 +64,18 @@ The API opens the catalog read-only and reloads its in-memory snapshot when the 
 | `POST /account` | Create an account; returns its `key`, the bearer token of every request below |
 | `GET`, `PUT`, `DELETE /account` | The account (`speaks_from`: when it can start to comment); set its `{avatar}`; delete it with everything it holds |
 | `POST /account/name` | Another random name, only during the first day |
+| `PUT /account/rules` | Accept the community rules, needed once before the first comment |
+| `GET /account/blocked` | Readers whose comments this account does not see; `DELETE /account/blocked/{name}` unblocks one |
 | `GET /account/export` | Everything stored about the account |
 | `PUT /account/books` | Merge a device's reading positions (`{books: []}` just reads) and return them all |
 | `GET /account/comments` | The reader's own comments, with the title of their works |
 | `GET /works/{id}/comments` | Public comments: the best voted in `top`, the others newest first; `before` continues with the next page |
-| `POST /works/{id}/comments` | Publish a comment `{text}`; needs an account past its first day |
+| `POST /works/{id}/comments` | Publish a comment `{text}`; needs an account past its first day that accepted the rules |
 | `DELETE /comments/{id}` | Delete one's own comment |
 | `PUT /comments/{id}/vote` | Vote `{value}`: 1 for, -1 against, 0 to withdraw; not on one's own comment |
 | `POST /comments/{id}/report` | Report a comment; no account needed |
+| `POST /comments/{id}/report-reader` | Report whoever wrote it; no account needed |
+| `POST /comments/{id}/block` | Stop seeing the comments of whoever wrote it |
 | `GET /works/{id}/cover.jpg` | The work's unique cover |
 | `GET /covers/{id}.jpg` | Cover for a served edition |
 | `GET /download/{id}.epub` | EPUB download with `Range` and exposed `Content-Range` |
@@ -91,10 +95,10 @@ Accounts are optional: nothing but comments and carrying reading progress betwee
 
 - **The key** is the whole identity: no e-mail, no password. The API makes 80 random bits, shows them once as 16 letters and digits, and stores only their SHA-256 hash; a lost key cannot be recovered. There are no sessions: the browser keeps the key and sends it as a bearer token. New accounts are limited per service and, in nginx, per IP.
 - **Books**: for each edition the latest reading wins. Positions use the block numbers of the web reader.
-- **Comments** are plain text, public at once, signed with the reader's public name and avatar. The API gives each account a unique random name (`names.py`: "Silver Doctor") that is fixed once the account can comment, so nobody can imitate another reader; the avatar, one of 16, can change. A new account can comment and vote after 24 hours. Readers with an account vote on them: at +5 (votes for minus against) a comment joins the up to three shown first, and at -20 it is hidden, not deleted. Anyone can report one. Whoever runs the server has the last word; restoring a comment also clears the votes against it:
+- **Comments** are plain text, public at once, signed with the reader's public name and avatar. The API gives each account a unique random name (`names.py`: "Silver Doctor") that is fixed once the account can comment, so nobody can imitate another reader; the avatar, one of 16, can change. A new account can comment and vote after 24 hours. Readers with an account vote on them: at +5 (votes for minus against) a comment joins the up to three shown first, and at -20 it is hidden, not deleted. Before the first comment the reader accepts the [community rules](https://scrollia.org/rules/). Anyone can report a comment or its author, and a reader with an account can block another: their comments disappear for that reader only. Whoever runs the server has the last word; restoring a comment also clears the votes against it:
 
 ```bash
-SCROLLIA_COMMUNITY_DB=/path/to/community.db python3 accounts.py reports   # then: hide ID | restore ID
+SCROLLIA_COMMUNITY_DB=/path/to/community.db python3 accounts.py reports   # then: hide ID | restore ID | clear NAME | remove NAME
 ```
 
 To comment at once in a local test, run the API with `SCROLLIA_ACCOUNT_WAIT_HOURS=0`.
