@@ -36,7 +36,6 @@ WAIT_HOURS = float(os.environ.get("SCROLLIA_ACCOUNT_WAIT_HOURS", "24"))
 AVATARS = ("cat", "dog", "panda", "rabbit", "squirrel", "turtle", "snail", "bird",
            "fish", "bug", "ghost", "robot", "crown", "coffee", "croissant", "rocket")
 COMMENTS_PER_HOUR = 10      # per account
-NAME_LENGTH = (2, 40)
 COMMENT_LENGTH = 1000
 PAGE_SIZE = 20
 TOP_SCORE = 5               # votes for minus against that put a comment first
@@ -48,8 +47,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key_hash TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,              -- public; a random one until the reader changes it
-    name_key TEXT NOT NULL UNIQUE,   -- folded name: no two readers look the same
+    name TEXT NOT NULL UNIQUE,       -- public, random and for good: nobody can imitate another reader
     avatar TEXT NOT NULL,            -- one of AVATARS
     created_at TEXT NOT NULL
 );
@@ -137,7 +135,7 @@ def _hours_ago(hours: float) -> str:
 
 def clean(text: str) -> str:
     """Plain text without control or invisible direction characters, which could
-    disguise a name or reorder the page. Joiners stay: emoji and some scripts need them."""
+    reorder the page. Joiners stay: emoji and some scripts need them."""
     text = unicodedata.normalize("NFC", text.replace("\r\n", "\n"))
     kept = "".join(c for c in text
                    if c in "\n\u200c\u200d" or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Cn"))
@@ -156,8 +154,8 @@ def create_account() -> str:
         name = _free_name(conn)
         noun = name.split()[1].lower()  # a Smart Turtle gets the turtle
         avatar = noun if noun in AVATARS else secrets.choice(AVATARS)
-        conn.execute("INSERT INTO accounts (key_hash, name, name_key, avatar, created_at) VALUES (?, ?, ?, ?, ?)",
-                     (_hash(key), name, _name_key(name), avatar, _now()))
+        conn.execute("INSERT INTO accounts (key_hash, name, avatar, created_at) VALUES (?, ?, ?, ?)",
+                     (_hash(key), name, avatar, _now()))
     return key
 
 
@@ -184,38 +182,18 @@ def _speaker(conn: sqlite3.Connection, account_id: int) -> None:
 
 # --- The account ---------------------------------------------------------------
 
-def _name_key(name: str) -> str:
-    return unicodedata.normalize("NFKC", name).casefold()
-
-
 def _free_name(conn: sqlite3.Connection) -> str:
     for attempt in itertools.count():
         name = names.invent(crowded=attempt >= 10)
-        if not conn.execute("SELECT 1 FROM accounts WHERE name_key = ?", (_name_key(name),)).fetchone():
+        if not conn.execute("SELECT 1 FROM accounts WHERE name = ?", (name,)).fetchone():
             return name
 
 
-def suggest_name() -> str:
-    with _db("DEFERRED") as conn:
-        return _free_name(conn)
-
-
-def set_profile(account_id: int, name: str, avatar: str) -> dict:
-    name = " ".join(clean(name).split())
-    key = _name_key(name)
+def set_avatar(account_id: int, avatar: str) -> None:
     if avatar not in AVATARS:
         raise Refused(422, "avatar")
-    if not NAME_LENGTH[0] <= len(name) <= NAME_LENGTH[1] or "@" in key:
-        raise Refused(422, "name")
-    if "scrollia" in key:  # nobody speaks for the project
-        raise Refused(409, "name-taken")
     with _db() as conn:
-        try:
-            conn.execute("UPDATE accounts SET name = ?, name_key = ?, avatar = ? WHERE id = ?",
-                         (name, key, avatar, account_id))
-        except sqlite3.IntegrityError:
-            raise Refused(409, "name-taken") from None
-    return {"name": name, "avatar": avatar}
+        conn.execute("UPDATE accounts SET avatar = ? WHERE id = ?", (avatar, account_id))
 
 
 def delete_account(account_id: int) -> None:

@@ -39,11 +39,9 @@ class AccountsTest(unittest.TestCase):
         accounts.init()
 
     def reader(self, name=None) -> tuple[str, int]:
-        key = accounts.create_account()
-        account_id = accounts.account_for(key)["id"]
-        if name:
-            accounts.set_profile(account_id, name, "cat")
-        return key, account_id
+        with mock.patch.object(names, "invent", lambda **_: name) if name else contextlib.nullcontext():
+            key = accounts.create_account()
+        return key, accounts.account_for(key)["id"]
 
     def refused(self, status, reason, call, *args):
         with self.assertRaises(accounts.Refused) as caught:
@@ -74,11 +72,11 @@ class AccountsTest(unittest.TestCase):
                 self.reader()
 
     def test_a_new_account_waits_before_commenting_and_voting(self):
-        _, ana = self.reader("Ana")
+        _, ana = self.reader("Kind Ana")
         accounts.add_comment(1, ana, "Hola")
         comment = accounts.comments(1)["comments"][0]["id"]
         with mock.patch.object(accounts, "WAIT_HOURS", 24):
-            key, eva = self.reader("Eva")
+            key, eva = self.reader("Kind Eva")
             self.refused(403, "account-new", accounts.add_comment, 1, eva, "Hola")
             self.refused(403, "account-new", accounts.vote_comment, comment, eva, -1)
             accounts.sync_books(eva, [])  # everything else works at once
@@ -105,34 +103,24 @@ class AccountsTest(unittest.TestCase):
     def test_random_names_never_repeat_even_when_they_run_out(self):
         with mock.patch.object(names, "ADJECTIVES", ["Smart"]), mock.patch.object(names, "NOUNS", ["Turtle"]):
             found = [accounts.account_for(self.reader()[0])["name"] for _ in range(4)]
-            self.assertRegex(accounts.suggest_name(), r"^Smart Turtle \d{4}$")
+            self.assertRegex(found[-1], r"^Smart Turtle \d{4}$")
         self.assertEqual(found[0], "Smart Turtle")
         self.assertEqual(len(set(found)), 4)
 
-    def test_every_random_name_is_valid(self):
-        self.assertEqual(len(set(names.ADJECTIVES)), len(names.ADJECTIVES))
-        self.assertEqual(len(set(names.NOUNS)), len(names.NOUNS))
-        longest = max(map(len, names.ADJECTIVES)) + max(map(len, names.NOUNS)) + len("  1234")
-        self.assertLessEqual(longest, accounts.NAME_LENGTH[1])
+    def test_the_lists_have_no_repeated_word(self):
+        for words in (names.ADJECTIVES, names.NOUNS):
+            self.assertEqual(len(set(words)), len(words))
 
-    def test_only_known_avatars(self):
-        _, ana = self.reader()
-        self.refused(422, "avatar", accounts.set_profile, ana, "Ana", "<svg>")
-        self.assertEqual(accounts.set_profile(ana, " Ana ", "rocket"), {"name": "Ana", "avatar": "rocket"})
-
-    def test_names_are_unique_however_they_are_written(self):
-        self.reader("Ana  María")
-        _, eva = self.reader()
-        for name in ("ana maría", "ＡＮＡ MARÍA", "Ana\u200e María"):
-            with self.subTest(name=name):
-                self.refused(409, "name-taken", accounts.set_profile, eva, name, "cat")
-        self.refused(409, "name-taken", accounts.set_profile, eva, "Equipo Scrollia", "cat")
-        for name in ("a", "x" * 41, "eva@example.org", "\u200e \n"):
-            with self.subTest(name=name):
-                self.refused(422, "name", accounts.set_profile, eva, name, "cat")
+    def test_the_avatar_changes_and_the_name_does_not(self):
+        key, ana = self.reader()
+        name = accounts.account_for(key)["name"]
+        main.set_account_avatar(main.AvatarInput(avatar="rocket", name="Eva"), request(key))
+        account = accounts.account_for(key)
+        self.assertEqual((account["name"], account["avatar"]), (name, "rocket"))
+        self.refused(422, "avatar", accounts.set_avatar, ana, "<svg>")
 
     def test_deleting_the_account_leaves_nothing(self):
-        token, ana = self.reader("Ana")
+        token, ana = self.reader("Kind Ana")
         accounts.sync_books(ana, [{"edition": 10, "block": 3, "fraction": 0.5, "at": 1000}])
         accounts.add_comment(1, ana, "Bravo")
         accounts.report_comment(accounts.comments(1)["comments"][0]["id"])
@@ -143,14 +131,14 @@ class AccountsTest(unittest.TestCase):
                 self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0, table)
 
     def test_export_has_everything_of_one_reader_only(self):
-        _, ana = self.reader("Ana")
-        _, eva = self.reader("Eva")
+        _, ana = self.reader("Kind Ana")
+        _, eva = self.reader("Kind Eva")
         accounts.add_comment(1, ana, "Mío")
         accounts.add_comment(1, eva, "Suyo")
         accounts.sync_books(ana, [{"edition": 10, "block": 3, "fraction": 0.5, "at": 1000}])
         data = accounts.export(ana)
         self.assertEqual(set(data), {"name", "avatar", "created_at", "books", "comments", "votes"})
-        self.assertEqual(data["name"], "Ana")
+        self.assertEqual(data["name"], "Kind Ana")
         self.assertEqual([c["text"] for c in data["comments"]], ["Mío"])
         self.assertEqual([b["edition"] for b in data["books"]], [10])
 
@@ -173,12 +161,12 @@ class AccountsTest(unittest.TestCase):
     # --- comments ---
 
     def test_comments_are_public_and_show_only_the_name(self):
-        _, ana = self.reader("Ana")
+        _, ana = self.reader("Kind Ana")
         accounts.add_comment(1, ana, "<b>Muy</b> bueno")
         page = accounts.comments(1)
         self.assertEqual(set(page["comments"][0]),
                          {"id", "name", "avatar", "text", "created_at", "mine", "score", "my_vote"})
-        self.assertEqual((page["count"], page["comments"][0]["name"], page["comments"][0]["mine"]), (1, "Ana", False))
+        self.assertEqual((page["count"], page["comments"][0]["name"], page["comments"][0]["mine"]), (1, "Kind Ana", False))
         self.assertTrue(accounts.comments(1, ana)["comments"][0]["mine"])
         self.assertEqual(accounts.comments(2)["comments"], [])
 
@@ -190,7 +178,7 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(accounts.comments(1)["comments"][0]["text"], "Uno\n\ndos 👩‍🏫")
 
     def test_pages_go_from_newest_to_oldest_without_gaps(self):
-        _, ana = self.reader("Ana")
+        _, ana = self.reader("Kind Ana")
         with mock.patch.object(accounts, "COMMENTS_PER_HOUR", 100), mock.patch.object(accounts, "PAGE_SIZE", 2):
             for n in range(5):
                 accounts.add_comment(1, ana, str(n))
@@ -204,14 +192,14 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(seen, ["4", "3", "2", "1", "0"])
 
     def test_comments_per_hour_are_limited(self):
-        _, ana = self.reader("Ana")
+        _, ana = self.reader("Kind Ana")
         for _ in range(accounts.COMMENTS_PER_HOUR):
             accounts.add_comment(1, ana, "Hola")
         self.refused(429, "too-many-comments", accounts.add_comment, 1, ana, "Hola")
 
     def test_only_the_author_deletes_a_comment(self):
-        _, ana = self.reader("Ana")
-        _, eva = self.reader("Eva")
+        _, ana = self.reader("Kind Ana")
+        _, eva = self.reader("Kind Eva")
         accounts.add_comment(1, ana, "Hola")
         comment = accounts.comments(1)["comments"][0]["id"]
         self.refused(404, "comment", accounts.delete_comment, comment, eva)
@@ -219,7 +207,7 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(accounts.comments(1)["count"], 0)
 
     def test_reported_comments_can_be_hidden_and_restored(self):
-        _, ana = self.reader("Ana")
+        _, ana = self.reader("Kind Ana")
         accounts.add_comment(1, ana, "Hola")
         comment = accounts.comments(1)["comments"][0]["id"]
         accounts.report_comment(comment)
@@ -239,7 +227,7 @@ class AccountsTest(unittest.TestCase):
         return [self.reader()[1] for n in range(count)]
 
     def test_one_vote_per_reader_that_can_change_or_go(self):
-        _, ana = self.reader("Ana")
+        _, ana = self.reader("Kind Ana")
         accounts.add_comment(1, ana, "Hola")
         comment = accounts.comments(1)["comments"][0]["id"]
         [eva] = self.voters(1)
@@ -252,7 +240,7 @@ class AccountsTest(unittest.TestCase):
         self.refused(404, "comment", accounts.vote_comment, comment + 1, eva, 1)
 
     def test_the_best_voted_come_first_and_only_once(self):
-        _, ana = self.reader("Ana")
+        _, ana = self.reader("Kind Ana")
         for text in ("good", "best", "plain"):
             accounts.add_comment(1, ana, text)
         ids = {c["text"]: c["id"] for c in accounts.comments(1)["comments"]}
@@ -267,7 +255,7 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(accounts.comments(1, before=ids["plain"])["comments"], [])
 
     def test_many_votes_against_hide_a_comment_until_it_is_restored(self):
-        _, ana = self.reader("Ana")
+        _, ana = self.reader("Kind Ana")
         accounts.add_comment(1, ana, "Hola")
         comment = accounts.comments(1)["comments"][0]["id"]
         voters = self.voters(-accounts.HIDE_SCORE)
@@ -284,8 +272,7 @@ class AccountsTest(unittest.TestCase):
         token, _ = self.reader()
         self.assertEqual(set(json.loads(main.get_account(request(token)).body)), {"name", "avatar", "speaks_from"})
         calls = (main.get_account, main.delete_account, main.export_account,
-                 main.suggest_account_name,
-                 lambda r: main.set_account_profile(main.ProfileInput(name="Eva", avatar="cat"), r),
+                 lambda r: main.set_account_avatar(main.AvatarInput(avatar="cat"), r),
                  lambda r: main.sync_account_books(main.BooksInput(books=[]), r),
                  lambda r: main.add_comment(1, main.CommentInput(text="x"), r),
                  lambda r: main.vote_comment(1, main.VoteInput(value=1), r),
