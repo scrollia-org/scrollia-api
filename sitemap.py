@@ -54,6 +54,7 @@ def render(ids: list[int], *, site: str = SITE, today: str | None = None) -> str
         entry(f"{site}/faq/", "monthly", "0.5"),
         entry(f"{site}/support/", "monthly", "0.4"),
         entry(f"{site}/privacy/", "monthly", "0.3"),
+        entry(f"{site}/rules/", "monthly", "0.3"),
         entry(f"{site}/llms.txt", "monthly", "0.2"),
     ]
     parts += [entry(f"{site}/book.html?id={i}", "weekly", "0.8") for i in ids]
