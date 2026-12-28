@@ -1,8 +1,8 @@
-"""Optional reader accounts: sign-in by e-mail code, reading progress and comments.
+"""Optional reader accounts: a key instead of e-mail and password, reading progress and comments.
 
 Everything else in Scrollia works without an account. The tables live in
-community.db beside the ratings. Codes and session tokens are stored only as
-SHA-256 hashes; an e-mail address is never published.
+community.db beside the ratings. The key is the whole identity: 80 random bits
+shown to the reader and stored only as a SHA-256 hash, so nobody can recover it.
 
 Moderation, on the machine that holds the database:
 
@@ -13,27 +13,23 @@ Moderation, on the machine that holds the database:
 from __future__ import annotations
 
 import hashlib
-import hmac
 import os
 import re
 import secrets
-import smtplib
 import sqlite3
-import ssl
 import sys
 import time
 import unicodedata
 from contextlib import contextmanager
-from datetime import datetime, timezone
-from email.message import EmailMessage
+from datetime import datetime, timedelta, timezone
 
 import ratings
 
-CODE_MINUTES = 10
-CODE_ATTEMPTS = 5
-CODES_PER_HOUR = 5          # per address
-CODES_PER_HOUR_ALL = 300    # whole service: caps what an attacker can make us send
-SESSION_DAYS = 90           # since the session was last used
+KEY_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # without I, L, O, U: easy to copy by hand
+KEY_LENGTH = 16
+ACCOUNTS_PER_HOUR = 300     # whole service; nginx limits each address
+# A new account waits before commenting and voting, so a burst of them is of little use.
+WAIT_HOURS = float(os.environ.get("SCROLLIA_ACCOUNT_WAIT_HOURS", "24"))
 COMMENTS_PER_HOUR = 10      # per account
 NAME_LENGTH = (2, 40)
 COMMENT_LENGTH = 1000
@@ -43,27 +39,13 @@ TOP_COMMENTS = 3
 HIDE_SCORE = -20            # and those that hide it
 MAX_BOOKS = 1000            # per account
 
-EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]+(\.[^@\s.]+)+")
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT NOT NULL UNIQUE,
+    key_hash TEXT NOT NULL UNIQUE,
     name TEXT,
     name_key TEXT UNIQUE,            -- folded name: no two readers look the same
     created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS login_codes (
-    challenge_hash TEXT PRIMARY KEY, -- secret kept by the browser that asked
-    email TEXT NOT NULL,
-    code_hash TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    used_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS account_books (
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -92,31 +74,6 @@ CREATE TABLE IF NOT EXISTS comment_votes (
 CREATE INDEX IF NOT EXISTS votes_by_account ON comment_votes(account_id);
 CREATE INDEX IF NOT EXISTS comments_by_account ON comments(account_id, created_at);
 """
-
-# The code goes first in the subject so it can be read in the notification.
-MAIL = {
-    "es": ("{code} es tu código de Scrollia",
-           "Tu código para entrar en Scrollia es {code}\n\nCaduca en {minutes} minutos. "
-           "Si no lo has pedido, ignora este correo: nadie puede entrar sin el código."),
-    "en": ("{code} is your Scrollia code",
-           "Your code to sign in to Scrollia is {code}\n\nIt expires in {minutes} minutes. "
-           "If you did not ask for it, ignore this message: nobody can sign in without the code."),
-    "fr": ("{code} est votre code Scrollia",
-           "Votre code pour vous connecter à Scrollia est {code}\n\nIl expire dans {minutes} minutes. "
-           "Si vous ne l’avez pas demandé, ignorez ce message : personne ne peut se connecter sans le code."),
-    "de": ("{code} ist dein Scrollia-Code",
-           "Dein Code für die Anmeldung bei Scrollia lautet {code}\n\nEr läuft in {minutes} Minuten ab. "
-           "Falls du ihn nicht angefordert hast, ignoriere diese Nachricht: Ohne den Code kann sich niemand anmelden."),
-    "pt": ("{code} é o teu código do Scrollia",
-           "O teu código para entrar no Scrollia é {code}\n\nExpira em {minutes} minutos. "
-           "Se não o pediste, ignora esta mensagem: ninguém pode entrar sem o código."),
-    "it": ("{code} è il tuo codice Scrollia",
-           "Il tuo codice per accedere a Scrollia è {code}\n\nScade tra {minutes} minuti. "
-           "Se non l’hai chiesto, ignora questo messaggio: nessuno può accedere senza il codice."),
-    "zh": ("{code} 是你的 Scrollia 验证码",
-           "你的 Scrollia 登录验证码是 {code}\n\n验证码将在 {minutes} 分钟后失效。"
-           "如果不是你本人请求的，请忽略此邮件：没有验证码，任何人都无法登录。"),
-}
 
 
 class Refused(Exception):
@@ -160,17 +117,16 @@ def _hash(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
-def _code_hash(challenge: str, code: str) -> str:
-    """Six digits are guessable from a bare hash; the challenge, which only the browser has, is the salt."""
-    return _hash(f"{challenge}:{code}")
+def _iso(moment: datetime) -> str:
+    return moment.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return _iso(datetime.now(timezone.utc))
 
 
-def _hour_ago() -> str:
-    return datetime.fromtimestamp(time.time() - 3600, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+def _hours_ago(hours: float) -> str:
+    return _iso(datetime.fromtimestamp(time.time() - hours * 3600, timezone.utc))
 
 
 def clean(text: str) -> str:
@@ -182,108 +138,39 @@ def clean(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", kept).strip()
 
 
-# --- Sign-in -------------------------------------------------------------------
+# --- The key -------------------------------------------------------------------
 
-def mail_mode() -> str | None:
-    """How codes are delivered: "smtp", "console" (local testing only) or None (accounts are off)."""
-    if os.environ.get("SCROLLIA_SMTP_HOST"):
-        return "smtp"
-    return "console" if os.environ.get("SCROLLIA_ACCOUNTS_CONSOLE") == "1" else None
-
-
-def send_code(email: str, code: str, lang: str) -> None:
-    subject, body = (part.format(code=code, minutes=CODE_MINUTES) for part in MAIL.get(lang, MAIL["en"]))
-    if mail_mode() == "console":
-        print(f"\n*** Scrollia: code for {email}: {code} ***\n", flush=True)
-        return
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = os.environ.get("SCROLLIA_SMTP_FROM", "Scrollia <contact@scrollia.org>")
-    message["To"] = email
-    message.set_content(body)
-    host, port = os.environ["SCROLLIA_SMTP_HOST"], int(os.environ.get("SCROLLIA_SMTP_PORT", "465"))
-    # Always encrypted: TLS from the start on 465, STARTTLS on any other port.
-    tls = ssl.create_default_context()
-    with (smtplib.SMTP_SSL(host, port, timeout=10, context=tls) if port == 465
-          else smtplib.SMTP(host, port, timeout=10)) as smtp:
-        if port != 465:
-            smtp.starttls(context=tls)
-        if user := os.environ.get("SCROLLIA_SMTP_USER"):
-            smtp.login(user, os.environ.get("SCROLLIA_SMTP_PASSWORD", ""))
-        smtp.send_message(message)
-
-
-def request_code(email: str, lang: str = "en") -> str:
-    """Send a code and return the challenge the browser must present with it.
-    The answer is the same whether or not the address has an account."""
-    if mail_mode() is None:
-        raise Refused(503, "accounts-off")
-    email = email.strip().lower()
-    if len(email) > 254 or not email.isascii() or not email.isprintable() or not EMAIL.fullmatch(email):
-        raise Refused(422, "email")
-    challenge, code = secrets.token_urlsafe(32), f"{secrets.randbelow(10**6):06d}"
-    now = int(time.time())
+def create_account() -> str:
+    """A new account and its key, which is never shown or stored in full again."""
+    key = "".join(secrets.choice(KEY_LETTERS) for _ in range(KEY_LENGTH))
     with _db() as conn:
-        conn.execute("DELETE FROM login_codes WHERE created_at < ?", (now - 3600,))
-        conn.execute("DELETE FROM sessions WHERE used_at < ?", (now - SESSION_DAYS * 86400,))
-        mine, everyone = conn.execute(
-            "SELECT COALESCE(SUM(email = ?), 0), COUNT(*) FROM login_codes", (email,)).fetchone()
-        if mine >= CODES_PER_HOUR or everyone >= CODES_PER_HOUR_ALL:
-            raise Refused(429, "too-many-codes")
-        conn.execute("INSERT INTO login_codes (challenge_hash, email, code_hash, created_at) VALUES (?, ?, ?, ?)",
-                     (_hash(challenge), email, _code_hash(challenge, code), now))
-    try:
-        send_code(email, code, lang)
-    except (OSError, smtplib.SMTPException) as error:
-        print(f"accounts: could not send a code: {type(error).__name__}", file=sys.stderr, flush=True)
-        raise Refused(503, "mail") from None
-    return challenge
+        recent = conn.execute("SELECT COUNT(*) FROM accounts WHERE created_at > ?", (_hours_ago(1),)).fetchone()[0]
+        if recent >= ACCOUNTS_PER_HOUR:
+            raise Refused(429, "too-many-accounts")
+        conn.execute("INSERT INTO accounts (key_hash, created_at) VALUES (?, ?)", (_hash(key), _now()))
+    return key
 
 
-def open_session(challenge: str, code: str) -> str:
-    """Exchange a code for a session token, creating the account the first time."""
-    now = int(time.time())
-    token = secrets.token_urlsafe(32)
-    with _db() as conn:
-        row = conn.execute("SELECT * FROM login_codes WHERE challenge_hash = ?", (_hash(challenge),)).fetchone()
-        valid = (row is not None and row["attempts"] < CODE_ATTEMPTS
-                 and now - row["created_at"] < CODE_MINUTES * 60)
-        matches = valid and hmac.compare_digest(row["code_hash"], _code_hash(challenge, code))
-        if valid:
-            # A used code is spent, and keeps counting towards the hourly limit.
-            conn.execute("UPDATE login_codes SET attempts = ? WHERE challenge_hash = ?",
-                         (CODE_ATTEMPTS if matches else row["attempts"] + 1, _hash(challenge)))
-        if matches:
-            conn.execute("INSERT INTO accounts (email, created_at) VALUES (?, ?) ON CONFLICT (email) DO NOTHING",
-                         (row["email"], _now()))
-            account_id = conn.execute("SELECT id FROM accounts WHERE email = ?", (row["email"],)).fetchone()[0]
-            conn.execute("INSERT INTO sessions (token_hash, account_id, used_at) VALUES (?, ?, ?)",
-                         (_hash(token), account_id, now))
-    # Raised outside the transaction, so a failed attempt is still counted.
-    if not matches:
-        raise Refused(401, "code")
-    return token
-
-
-def account_for(token: str | None) -> dict | None:
-    """The signed-in account, or None. Using a session keeps it alive."""
-    if not token:
+def account_for(key: str | None) -> dict | None:
+    if not key:
         return None
-    now = int(time.time())
-    with _db() as conn:
-        row = conn.execute(
-            "SELECT a.*, s.used_at FROM sessions s JOIN accounts a ON a.id = s.account_id "
-            "WHERE s.token_hash = ? AND s.used_at >= ?", (_hash(token), now - SESSION_DAYS * 86400)).fetchone()
-        if row is None:
-            return None
-        if now - row["used_at"] > 86400:
-            conn.execute("UPDATE sessions SET used_at = ? WHERE token_hash = ?", (now, _hash(token)))
-        return dict(row)
+    with _db("DEFERRED") as conn:
+        row = conn.execute("SELECT * FROM accounts WHERE key_hash = ?", (_hash(key),)).fetchone()
+        return dict(row) if row else None
 
 
-def close_session(token: str) -> None:
-    with _db() as conn:
-        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash(token),))
+def speaks_from(account) -> str | None:
+    """When a new account may start to comment and vote; None once it can."""
+    if account["created_at"] <= _hours_ago(WAIT_HOURS):
+        return None
+    return _iso(datetime.fromisoformat(account["created_at"]) + timedelta(hours=WAIT_HOURS))
+
+
+def _speaker(conn: sqlite3.Connection, account_id: int) -> sqlite3.Row:
+    account = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if account is None or speaks_from(account):
+        raise Refused(403, "account-new")
+    return account
 
 
 # --- The account ---------------------------------------------------------------
@@ -304,16 +191,15 @@ def set_name(account_id: int, name: str) -> str:
 
 
 def delete_account(account_id: int) -> None:
-    """Removes the account and, by cascade, its sessions, books and comments."""
+    """Removes the account and, by cascade, its books, comments and votes."""
     with _db() as conn:
-        conn.execute("DELETE FROM login_codes WHERE email = (SELECT email FROM accounts WHERE id = ?)", (account_id,))
         conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
 
 
 def export(account_id: int) -> dict:
     """Everything stored about the account."""
     with _db() as conn:
-        account = conn.execute("SELECT email, name, created_at FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        account = conn.execute("SELECT name, created_at FROM accounts WHERE id = ?", (account_id,)).fetchone()
         comments = conn.execute("SELECT id, work_id, text, created_at, hidden FROM comments WHERE account_id = ? "
                                 "ORDER BY id", (account_id,)).fetchall()
         return {**dict(account), "books": _books(conn, account_id), "comments": [dict(c) for c in comments],
@@ -386,11 +272,10 @@ def add_comment(work_id: int, account_id: int, text: str) -> None:
     if not 1 <= len(text) <= COMMENT_LENGTH:
         raise Refused(422, "comment")
     with _db() as conn:
-        name = conn.execute("SELECT name FROM accounts WHERE id = ?", (account_id,)).fetchone()
-        if name is None or not name[0]:
+        if not _speaker(conn, account_id)["name"]:
             raise Refused(409, "name-missing")
         recent = conn.execute("SELECT COUNT(*) FROM comments WHERE account_id = ? AND created_at > ?",
-                              (account_id, _hour_ago())).fetchone()[0]
+                              (account_id, _hours_ago(1))).fetchone()[0]
         if recent >= COMMENTS_PER_HOUR:
             raise Refused(429, "too-many-comments")
         conn.execute("INSERT INTO comments (work_id, account_id, text, created_at) VALUES (?, ?, ?, ?)",
@@ -408,6 +293,7 @@ def vote_comment(comment_id: int, account_id: int, value: int) -> dict:
     """Vote for (1) or against (-1) a comment, or withdraw the vote (0). At
     HIDE_SCORE it stops showing; it is not deleted, so a moderator can restore it."""
     with _db() as conn:
+        _speaker(conn, account_id)
         row = conn.execute("SELECT account_id FROM comments WHERE id = ? AND hidden = 0", (comment_id,)).fetchone()
         if row is None:
             raise Refused(404, "comment")

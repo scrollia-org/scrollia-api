@@ -91,7 +91,7 @@ ATTRIBUTION_OWN_AI = {
 app = FastAPI(title="Scrollia API", version="0.5.0")
 
 # Public catalog without cookies: any origin may read it. Ratings accept a
-# pseudonymous bearer token created by the browser; accounts, a session token.
+# pseudonymous bearer token created by the browser; accounts, their key.
 # The web reader asks for byte ranges and needs the total size (Content-Range).
 app.add_middleware(
     CORSMiddleware,
@@ -1036,16 +1036,6 @@ def delete_work_rating(work_id: int, request: Request):
 
 # --- Accounts (accounts.py) ------------------------------------------------------
 
-class CodeRequest(BaseModel):
-    email: str = Field(max_length=254)
-    lang: str = Field(default="en", max_length=8)
-
-
-class SessionRequest(BaseModel):
-    challenge: str = Field(max_length=64)
-    code: str = Field(pattern=r"^[0-9]{6}$")
-
-
 class NameInput(BaseModel):
     name: str = Field(max_length=200)
 
@@ -1081,37 +1071,28 @@ def private(result: dict, status: int = 200) -> JSONResponse:
 def signed_in(request: Request) -> dict:
     account = accounts.account_for(bearer(request))
     if account is None:
-        raise HTTPException(status_code=401, detail="session", headers=NO_STORE)
+        raise HTTPException(status_code=401, detail="key", headers=NO_STORE)
     return account
 
 
-@app.post("/account/code")
-def request_login_code(payload: CodeRequest):
-    return private({"challenge": accounts.request_code(payload.email, payload.lang)})
+def public_account(account: dict) -> dict:
+    return {"name": account["name"], "speaks_from": accounts.speaks_from(account)}
 
 
-@app.post("/account/session")
-def open_account_session(payload: SessionRequest):
-    return private({"token": accounts.open_session(payload.challenge, payload.code)})
-
-
-@app.delete("/account/session")
-def close_account_session(request: Request):
-    signed_in(request)
-    accounts.close_session(bearer(request))
-    return private({"ok": True})
+@app.post("/account")
+def create_account():
+    return private({"key": accounts.create_account()})
 
 
 @app.get("/account")
 def get_account(request: Request):
-    account = signed_in(request)
-    return private({"email": account["email"], "name": account["name"]})
+    return private(public_account(signed_in(request)))
 
 
 @app.put("/account")
 def set_account_name(payload: NameInput, request: Request):
     account = signed_in(request)
-    return private({"email": account["email"], "name": accounts.set_name(account["id"], payload.name)})
+    return private(public_account({**account, "name": accounts.set_name(account["id"], payload.name)}))
 
 
 @app.delete("/account")
@@ -1144,7 +1125,7 @@ def sync_account_books(payload: BooksInput, request: Request):
 
 @app.get("/works/{work_id}/comments")
 def get_comments(work_id: int, request: Request, before: int | None = Query(None, ge=1, le=2**62)):
-    # An expired session still reads the comments, as any visitor does.
+    # A key that no longer exists still reads the comments, as any visitor does.
     account = accounts.account_for(bearer(request))
     return private(accounts.comments(visible_work_id(work_id, request), account and account["id"], before))
 
