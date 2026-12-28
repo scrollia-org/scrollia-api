@@ -13,6 +13,7 @@ Moderation, on the machine that holds the database:
 from __future__ import annotations
 
 import hashlib
+import itertools
 import os
 import re
 import secrets
@@ -23,6 +24,7 @@ import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
+import names
 import ratings
 
 KEY_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # without I, L, O, U: easy to copy by hand
@@ -30,6 +32,9 @@ KEY_LENGTH = 16
 ACCOUNTS_PER_HOUR = 300     # whole service; nginx limits each address
 # A new account waits before commenting and voting, so a burst of them is of little use.
 WAIT_HOURS = float(os.environ.get("SCROLLIA_ACCOUNT_WAIT_HOURS", "24"))
+# Drawn by each client: assets/icons/avatars.svg in the web.
+AVATARS = ("cat", "dog", "panda", "rabbit", "squirrel", "turtle", "snail", "bird",
+           "fish", "bug", "ghost", "robot", "crown", "coffee", "croissant", "rocket")
 COMMENTS_PER_HOUR = 10      # per account
 NAME_LENGTH = (2, 40)
 COMMENT_LENGTH = 1000
@@ -43,8 +48,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key_hash TEXT NOT NULL UNIQUE,
-    name TEXT,
-    name_key TEXT UNIQUE,            -- folded name: no two readers look the same
+    name TEXT NOT NULL,              -- public; a random one until the reader changes it
+    name_key TEXT NOT NULL UNIQUE,   -- folded name: no two readers look the same
+    avatar TEXT NOT NULL,            -- one of AVATARS
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS account_books (
@@ -141,13 +147,17 @@ def clean(text: str) -> str:
 # --- The key -------------------------------------------------------------------
 
 def create_account() -> str:
-    """A new account and its key, which is never shown or stored in full again."""
+    """A new account, with a random name and avatar, and its key, which is never shown or stored in full again."""
     key = "".join(secrets.choice(KEY_LETTERS) for _ in range(KEY_LENGTH))
     with _db() as conn:
         recent = conn.execute("SELECT COUNT(*) FROM accounts WHERE created_at > ?", (_hours_ago(1),)).fetchone()[0]
         if recent >= ACCOUNTS_PER_HOUR:
             raise Refused(429, "too-many-accounts")
-        conn.execute("INSERT INTO accounts (key_hash, created_at) VALUES (?, ?)", (_hash(key), _now()))
+        name = _free_name(conn)
+        noun = name.split()[1].lower()  # a Smart Turtle gets the turtle
+        avatar = noun if noun in AVATARS else secrets.choice(AVATARS)
+        conn.execute("INSERT INTO accounts (key_hash, name, name_key, avatar, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (_hash(key), name, _name_key(name), avatar, _now()))
     return key
 
 
@@ -166,28 +176,46 @@ def speaks_from(account) -> str | None:
     return _iso(datetime.fromisoformat(account["created_at"]) + timedelta(hours=WAIT_HOURS))
 
 
-def _speaker(conn: sqlite3.Connection, account_id: int) -> sqlite3.Row:
+def _speaker(conn: sqlite3.Connection, account_id: int) -> None:
     account = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
     if account is None or speaks_from(account):
         raise Refused(403, "account-new")
-    return account
 
 
 # --- The account ---------------------------------------------------------------
 
-def set_name(account_id: int, name: str) -> str:
+def _name_key(name: str) -> str:
+    return unicodedata.normalize("NFKC", name).casefold()
+
+
+def _free_name(conn: sqlite3.Connection) -> str:
+    for attempt in itertools.count():
+        name = names.invent(crowded=attempt >= 10)
+        if not conn.execute("SELECT 1 FROM accounts WHERE name_key = ?", (_name_key(name),)).fetchone():
+            return name
+
+
+def suggest_name() -> str:
+    with _db("DEFERRED") as conn:
+        return _free_name(conn)
+
+
+def set_profile(account_id: int, name: str, avatar: str) -> dict:
     name = " ".join(clean(name).split())
-    key = unicodedata.normalize("NFKC", name).casefold()
+    key = _name_key(name)
+    if avatar not in AVATARS:
+        raise Refused(422, "avatar")
     if not NAME_LENGTH[0] <= len(name) <= NAME_LENGTH[1] or "@" in key:
         raise Refused(422, "name")
     if "scrollia" in key:  # nobody speaks for the project
         raise Refused(409, "name-taken")
     with _db() as conn:
         try:
-            conn.execute("UPDATE accounts SET name = ?, name_key = ? WHERE id = ?", (name, key, account_id))
+            conn.execute("UPDATE accounts SET name = ?, name_key = ?, avatar = ? WHERE id = ?",
+                         (name, key, avatar, account_id))
         except sqlite3.IntegrityError:
             raise Refused(409, "name-taken") from None
-    return name
+    return {"name": name, "avatar": avatar}
 
 
 def delete_account(account_id: int) -> None:
@@ -199,7 +227,7 @@ def delete_account(account_id: int) -> None:
 def export(account_id: int) -> dict:
     """Everything stored about the account."""
     with _db() as conn:
-        account = conn.execute("SELECT name, created_at FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        account = conn.execute("SELECT name, avatar, created_at FROM accounts WHERE id = ?", (account_id,)).fetchone()
         comments = conn.execute("SELECT id, work_id, text, created_at, hidden FROM comments WHERE account_id = ? "
                                 "ORDER BY id", (account_id,)).fetchall()
         return {**dict(account), "books": _books(conn, account_id), "comments": [dict(c) for c in comments],
@@ -236,7 +264,7 @@ def sync_books(account_id: int, books: list[dict]) -> list[dict]:
 
 _COMMENT = """
 SELECT * FROM (
-    SELECT c.id, a.name, c.text, c.created_at, c.account_id = :reader AS mine,
+    SELECT c.id, a.name, a.avatar, c.text, c.created_at, c.account_id = :reader AS mine,
            (SELECT COALESCE(SUM(value), 0) FROM comment_votes WHERE comment_id = c.id) AS score,
            (SELECT value FROM comment_votes WHERE comment_id = c.id AND account_id = :reader) AS my_vote
     FROM comments c JOIN accounts a ON a.id = c.account_id WHERE c.work_id = :work AND c.hidden = 0)
@@ -272,8 +300,7 @@ def add_comment(work_id: int, account_id: int, text: str) -> None:
     if not 1 <= len(text) <= COMMENT_LENGTH:
         raise Refused(422, "comment")
     with _db() as conn:
-        if not _speaker(conn, account_id)["name"]:
-            raise Refused(409, "name-missing")
+        _speaker(conn, account_id)
         recent = conn.execute("SELECT COUNT(*) FROM comments WHERE account_id = ? AND created_at > ?",
                               (account_id, _hours_ago(1))).fetchone()[0]
         if recent >= COMMENTS_PER_HOUR:

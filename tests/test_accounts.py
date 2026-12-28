@@ -14,6 +14,7 @@ from starlette.requests import Request
 
 import accounts
 import main
+import names
 import ratings
 
 
@@ -41,7 +42,7 @@ class AccountsTest(unittest.TestCase):
         key = accounts.create_account()
         account_id = accounts.account_for(key)["id"]
         if name:
-            accounts.set_name(account_id, name)
+            accounts.set_profile(account_id, name, "cat")
         return key, account_id
 
     def refused(self, status, reason, call, *args):
@@ -91,16 +92,44 @@ class AccountsTest(unittest.TestCase):
 
     # --- account ---
 
+    def test_a_new_account_has_a_name_and_an_avatar(self):
+        for _ in range(30):
+            account = accounts.account_for(self.reader()[0])
+            adjective, noun = account["name"].split()
+            self.assertIn(adjective, names.ADJECTIVES)
+            self.assertIn(noun, names.NOUNS)
+            self.assertIn(account["avatar"], accounts.AVATARS)
+            if noun.lower() in accounts.AVATARS:
+                self.assertEqual(account["avatar"], noun.lower())
+
+    def test_random_names_never_repeat_even_when_they_run_out(self):
+        with mock.patch.object(names, "ADJECTIVES", ["Smart"]), mock.patch.object(names, "NOUNS", ["Turtle"]):
+            found = [accounts.account_for(self.reader()[0])["name"] for _ in range(4)]
+            self.assertRegex(accounts.suggest_name(), r"^Smart Turtle \d{4}$")
+        self.assertEqual(found[0], "Smart Turtle")
+        self.assertEqual(len(set(found)), 4)
+
+    def test_every_random_name_is_valid(self):
+        self.assertEqual(len(set(names.ADJECTIVES)), len(names.ADJECTIVES))
+        self.assertEqual(len(set(names.NOUNS)), len(names.NOUNS))
+        longest = max(map(len, names.ADJECTIVES)) + max(map(len, names.NOUNS)) + len("  1234")
+        self.assertLessEqual(longest, accounts.NAME_LENGTH[1])
+
+    def test_only_known_avatars(self):
+        _, ana = self.reader()
+        self.refused(422, "avatar", accounts.set_profile, ana, "Ana", "<svg>")
+        self.assertEqual(accounts.set_profile(ana, " Ana ", "rocket"), {"name": "Ana", "avatar": "rocket"})
+
     def test_names_are_unique_however_they_are_written(self):
         self.reader("Ana  María")
         _, eva = self.reader()
         for name in ("ana maría", "ＡＮＡ MARÍA", "Ana\u200e María"):
             with self.subTest(name=name):
-                self.refused(409, "name-taken", accounts.set_name, eva, name)
-        self.refused(409, "name-taken", accounts.set_name, eva, "Equipo Scrollia")
+                self.refused(409, "name-taken", accounts.set_profile, eva, name, "cat")
+        self.refused(409, "name-taken", accounts.set_profile, eva, "Equipo Scrollia", "cat")
         for name in ("a", "x" * 41, "eva@example.org", "\u200e \n"):
             with self.subTest(name=name):
-                self.refused(422, "name", accounts.set_name, eva, name)
+                self.refused(422, "name", accounts.set_profile, eva, name, "cat")
 
     def test_deleting_the_account_leaves_nothing(self):
         token, ana = self.reader("Ana")
@@ -120,7 +149,7 @@ class AccountsTest(unittest.TestCase):
         accounts.add_comment(1, eva, "Suyo")
         accounts.sync_books(ana, [{"edition": 10, "block": 3, "fraction": 0.5, "at": 1000}])
         data = accounts.export(ana)
-        self.assertEqual(set(data), {"name", "created_at", "books", "comments", "votes"})
+        self.assertEqual(set(data), {"name", "avatar", "created_at", "books", "comments", "votes"})
         self.assertEqual(data["name"], "Ana")
         self.assertEqual([c["text"] for c in data["comments"]], ["Mío"])
         self.assertEqual([b["edition"] for b in data["books"]], [10])
@@ -148,15 +177,13 @@ class AccountsTest(unittest.TestCase):
         accounts.add_comment(1, ana, "<b>Muy</b> bueno")
         page = accounts.comments(1)
         self.assertEqual(set(page["comments"][0]),
-                         {"id", "name", "text", "created_at", "mine", "score", "my_vote"})
+                         {"id", "name", "avatar", "text", "created_at", "mine", "score", "my_vote"})
         self.assertEqual((page["count"], page["comments"][0]["name"], page["comments"][0]["mine"]), (1, "Ana", False))
         self.assertTrue(accounts.comments(1, ana)["comments"][0]["mine"])
         self.assertEqual(accounts.comments(2)["comments"], [])
 
-    def test_a_comment_needs_a_name_and_some_text(self):
+    def test_a_comment_needs_some_text(self):
         _, ana = self.reader()
-        self.refused(409, "name-missing", accounts.add_comment, 1, ana, "Hola")
-        accounts.set_name(ana, "Ana")
         self.refused(422, "comment", accounts.add_comment, 1, ana, " \u202e\n ")
         self.refused(422, "comment", accounts.add_comment, 1, ana, "x" * (accounts.COMMENT_LENGTH + 1))
         accounts.add_comment(1, ana, "Uno\u202e\r\n\r\n\r\n\r\ndos 👩‍🏫")
@@ -255,9 +282,10 @@ class AccountsTest(unittest.TestCase):
 
     def test_private_endpoints_need_a_key(self):
         token, _ = self.reader()
-        self.assertEqual(json.loads(main.get_account(request(token)).body), {"name": None, "speaks_from": None})
+        self.assertEqual(set(json.loads(main.get_account(request(token)).body)), {"name", "avatar", "speaks_from"})
         calls = (main.get_account, main.delete_account, main.export_account,
-                 lambda r: main.set_account_name(main.NameInput(name="Eva"), r),
+                 main.suggest_account_name,
+                 lambda r: main.set_account_profile(main.ProfileInput(name="Eva", avatar="cat"), r),
                  lambda r: main.sync_account_books(main.BooksInput(books=[]), r),
                  lambda r: main.add_comment(1, main.CommentInput(text="x"), r),
                  lambda r: main.vote_comment(1, main.VoteInput(value=1), r),

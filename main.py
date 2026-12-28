@@ -1036,8 +1036,9 @@ def delete_work_rating(work_id: int, request: Request):
 
 # --- Accounts (accounts.py) ------------------------------------------------------
 
-class NameInput(BaseModel):
+class ProfileInput(BaseModel):
     name: str = Field(max_length=200)
+    avatar: str = Field(max_length=20)
 
 
 class BookPosition(BaseModel):
@@ -1076,7 +1077,7 @@ def signed_in(request: Request) -> dict:
 
 
 def public_account(account: dict) -> dict:
-    return {"name": account["name"], "speaks_from": accounts.speaks_from(account)}
+    return {"name": account["name"], "avatar": account["avatar"], "speaks_from": accounts.speaks_from(account)}
 
 
 @app.post("/account")
@@ -1090,9 +1091,16 @@ def get_account(request: Request):
 
 
 @app.put("/account")
-def set_account_name(payload: NameInput, request: Request):
+def set_account_profile(payload: ProfileInput, request: Request):
     account = signed_in(request)
-    return private(public_account({**account, "name": accounts.set_name(account["id"], payload.name)}))
+    return private(public_account({**account, **accounts.set_profile(account["id"], payload.name, payload.avatar)}))
+
+
+@app.get("/account/name")
+def suggest_account_name(request: Request):
+    """Another random name, for the reader to accept or not."""
+    signed_in(request)
+    return private({"name": accounts.suggest_name()})
 
 
 @app.delete("/account")
