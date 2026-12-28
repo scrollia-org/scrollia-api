@@ -1124,6 +1124,15 @@ def sync_account_books(payload: BooksInput, request: Request):
     return private({"books": listed})
 
 
+@app.get("/account/comments")
+def get_account_comments(request: Request):
+    """The reader's own comments, with the title of each work still in the catalog."""
+    account, records = signed_in(request), catalog().records
+    return private({"comments": [
+        {**comment, "title": records[comment["work"]]["title"], "titles": records[comment["work"]]["titles"]}
+        for comment in accounts.comments_by(account["id"]) if comment["work"] in records]})
+
+
 @app.get("/works/{work_id}/comments")
 def get_comments(work_id: int, request: Request, before: int | None = Query(None, ge=1, le=2**62)):
     # A key that no longer exists still reads the comments, as any visitor does.

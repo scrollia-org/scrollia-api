@@ -273,6 +273,15 @@ def comments(work_id: int, account_id: int | None = None, before: int | None = N
     }
 
 
+def comments_by(account_id: int) -> list[dict]:
+    """The reader's own comments, newest first, also those no longer shown."""
+    with _db("DEFERRED") as conn:
+        return [{**dict(row), "hidden": bool(row["hidden"])} for row in conn.execute(
+            "SELECT id, work_id AS work, text, created_at, hidden, (SELECT COALESCE(SUM(value), 0) "
+            "FROM comment_votes WHERE comment_id = comments.id) AS score "
+            "FROM comments WHERE account_id = ? ORDER BY id DESC", (account_id,))]
+
+
 def add_comment(work_id: int, account_id: int, text: str) -> None:
     text = clean(text)
     if not 1 <= len(text) <= COMMENT_LENGTH:

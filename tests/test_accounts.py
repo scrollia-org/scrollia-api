@@ -223,6 +223,22 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(accounts.reported(), [])
         self.assertEqual(accounts.comments(1)["count"], 1)
 
+    def test_readers_find_their_own_comments_even_hidden(self):
+        key, ana = self.reader("Kind Ana")
+        _, eva = self.reader("Kind Eva")
+        accounts.add_comment(1, ana, "Uno")
+        accounts.add_comment(1, eva, "Otro")
+        accounts.add_comment(2, ana, "Dos")
+        accounts.add_comment(99, ana, "Retirada")
+        first = accounts.comments_by(ana)[-1]["id"]
+        accounts.vote_comment(first, eva, 1)
+        accounts.set_hidden(first, True)
+        records = {n: {"title": f"Work {n}", "titles": {}} for n in (1, 2)}
+        with mock.patch.object(main, "catalog", lambda: mock.Mock(records=records)):
+            mine = json.loads(main.get_account_comments(request(key)).body)["comments"]
+        self.assertEqual([(c["title"], c["text"], c["score"], c["hidden"]) for c in mine],
+                         [("Work 2", "Dos", 0, False), ("Work 1", "Uno", 1, True)])
+
     def voters(self, count: int) -> list[int]:
         return [self.reader()[1] for n in range(count)]
 
@@ -271,7 +287,7 @@ class AccountsTest(unittest.TestCase):
     def test_private_endpoints_need_a_key(self):
         token, _ = self.reader()
         self.assertEqual(set(json.loads(main.get_account(request(token)).body)), {"name", "avatar", "speaks_from"})
-        calls = (main.get_account, main.delete_account, main.export_account,
+        calls = (main.get_account, main.delete_account, main.export_account, main.get_account_comments,
                  lambda r: main.set_account_avatar(main.AvatarInput(avatar="cat"), r),
                  lambda r: main.sync_account_books(main.BooksInput(books=[]), r),
                  lambda r: main.add_comment(1, main.CommentInput(text="x"), r),

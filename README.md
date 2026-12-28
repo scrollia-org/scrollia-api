@@ -65,6 +65,7 @@ The API opens the catalog read-only and reloads its in-memory snapshot when the 
 | `GET`, `PUT`, `DELETE /account` | The account (`speaks_from`: when it can start to comment); set its `{avatar}`; delete it with everything it holds |
 | `GET /account/export` | Everything stored about the account |
 | `PUT /account/books` | Merge a device's reading positions (`{books: []}` just reads) and return them all |
+| `GET /account/comments` | The reader's own comments, with the title of their works |
 | `GET /works/{id}/comments` | Public comments: the best voted in `top`, the others newest first; `before` continues with the next page |
 | `POST /works/{id}/comments` | Publish a comment `{text}`; needs an account past its first day |
 | `DELETE /comments/{id}` | Delete one's own comment |
